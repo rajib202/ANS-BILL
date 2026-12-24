@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "BusinessProfile": {
+      "title": "Shared Business Profile & Settings",
+      "description": "Shared company identity, active bill design theme, bank details, terms & conditions, bill numbering sequence, and default print settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "templateId": {
+          "type": "string",
+          "enum": ["original", "slate-indigo", "emerald-teal", "charcoal-gold", "crimson-navy"]
+        },
+        "logoId": {
+          "type": "string",
+          "enum": ["original", "apex-prism", "nexus-hex", "emerald-signal", "charcoal-orbit", "crimson-bolt", "monolith-cube"]
+        },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "businessLine1": { "type": "string", "maxLength": 50 },
+        "businessLine2": { "type": "string", "maxLength": 50 },
+        "tagline": { "type": "string", "maxLength": 120 },
+        "proprietor": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "bankName": { "type": "string", "maxLength": 100 },
+        "accountNo": { "type": "string", "maxLength": 50 },
+        "ifsc": { "type": "string", "maxLength": 20 },
+        "gstin": { "type": "string", "maxLength": 30 },
+        "terms": { "type": "array", "description": "Up to 8 editable terms lines." },
+        "defaultTitle": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "billPrefix": { "type": "string", "maxLength": 20 },
+        "nextBillNumber": { "type": "integer" },
+        "padDigits": { "type": "integer" },
+        "currencySymbol": { "type": "string", "minLength": 1, "maxLength": 5 },
+        "defaultGstEnabled": { "type": "boolean" },
+        "defaultGstRate": { "type": "number" },
+        "defaultGstMode": { "type": "string", "enum": ["CGST_SGST", "IGST"] },
+        "defaultShowWords": { "type": "boolean" },
+        "defaultShowSignature": { "type": "boolean" },
+        "signatureWidth": { "type": "number" },
+        "signatureOffsetY": { "type": "number" },
+        "useCustomHeader": { "type": "boolean" },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "upiName": { "type": "string", "maxLength": 100 },
+        "defaultShowUpiQr": { "type": "boolean" },
+        "updatedByEmail": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "templateId",
+        "businessName",
+        "businessLine1",
+        "businessLine2",
+        "tagline",
+        "proprietor",
+        "address",
+        "phone",
+        "email",
+        "bankName",
+        "accountNo",
+        "ifsc",
+        "gstin",
+        "terms",
+        "defaultTitle",
+        "billPrefix",
+        "nextBillNumber",
+        "padDigits",
+        "currencySymbol",
+        "defaultGstEnabled",
+        "defaultGstRate",
+        "defaultGstMode",
+        "defaultShowWords",
+        "defaultShowSignature",
+        "signatureWidth",
+        "signatureOffsetY",
+        "useCustomHeader",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SignatureAsset": {
+      "title": "Shared Signature or Stamp Asset",
+      "description": "Lightweight compressed signature/stamp image data isolated from bills and settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 95000,
+          "pattern": "^data:image/(png|jpeg|webp);base64,"
+        },
+        "fileName": { "type": "string", "maxLength": 120 },
+        "updatedByEmail": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceId", "dataUrl", "fileName", "updatedByEmail", "updatedAt"]
+    },
+    "Bill": {
+      "title": "Shared Bill / Cash Memo",
+      "description": "Bill / Cash Memo or Tax Invoice accessible strictly to allowlisted workspace accounts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "templateId": {
+          "type": "string",
+          "enum": ["original", "slate-indigo", "emerald-teal", "charcoal-gold", "crimson-navy"]
+        },
+        "billNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "billDate": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "docTitle": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 300 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerGstin": { "type": "string", "maxLength": 30 },
+        "currencySymbol": { "type": "string", "minLength": 1, "maxLength": 5 },
+        "items": { "type": "array", "description": "Up to 100 line item objects." },
+        "subtotal": { "type": "number" },
+        "discountEnabled": { "type": "boolean" },
+        "discountType": { "type": "string", "enum": ["flat", "percent"] },
+        "discountValue": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "gstEnabled": { "type": "boolean" },
+        "gstMode": { "type": "string", "enum": ["CGST_SGST", "IGST"] },
+        "gstRate": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "roundOff": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "amountInWords": { "type": "string", "maxLength": 300 },
+        "showWords": { "type": "boolean" },
+        "showSignature": { "type": "boolean" },
+        "showUpiQr": { "type": "boolean" },
+        "paymentStatus": { "type": "string", "enum": ["paid", "unpaid", "partial"] },
+        "paidAmount": { "type": "number" },
+        "pageCount": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdByEmail": { "type": "string", "maxLength": 120 },
+        "updatedByEmail": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "templateId",
+        "billNumber",
+        "billDate",
+        "docTitle",
+        "customerName",
+        "customerGstin",
+        "currencySymbol",
+        "items",
+        "subtotal",
+        "discountEnabled",
+        "discountType",
+        "discountValue",
+        "discountAmount",
+        "gstEnabled",
+        "gstMode",
+        "gstRate",
+        "gstAmount",
+        "roundOff",
+        "grandTotal",
+        "amountInWords",
+        "showWords",
+        "showSignature",
+        "pageCount",
+        "notes",
+        "createdByEmail",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Customer": {
+      "title": "Saved Customer Directory Entry",
+      "description": "Reusable customer contact entry shared across the allowlisted workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "gstin": { "type": "string", "maxLength": 30 },
+        "updatedByEmail": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "name",
+        "phone",
+        "gstin",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServicePreset": {
+      "title": "Reusable Service Item Preset",
+      "description": "Common service line item preset with default quantity and rate for fast billing.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "defaultQty": { "type": "string", "maxLength": 20 },
+        "defaultRate": { "type": "string", "maxLength": 20 },
+        "updatedByEmail": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "description",
+        "defaultQty",
+        "defaultRate",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}/settings/{docId}": {
+      "schema": { "$ref": "#/entities/BusinessProfile" },
+      "description": "Shared business settings & active bill theme (workspaceId = primary, docId = profile)."
+    },
+    "/workspaces/{workspaceId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/SignatureAsset" },
+      "description": "Shared compressed signature/stamp asset (workspaceId = primary, assetId = signature)."
+    },
+    "/workspaces/{workspaceId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "Shared Bill / Cash Memo and Tax Invoice documents strictly for allowlisted emails."
+    },
+    "/workspaces/{workspaceId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Shared saved customer directory strictly for allowlisted emails."
+    },
+    "/workspaces/{workspaceId}/presets/{presetId}": {
+      "schema": { "$ref": "#/entities/ServicePreset" },
+      "description": "Shared reusable service item presets strictly for allowlisted emails."
+    }
+  }
+}

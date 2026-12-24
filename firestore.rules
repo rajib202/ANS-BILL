@@ -1,0 +1,419 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    // Strict allowlist enforced at database layer: ONLY the two verified Google accounts may access anything.
+    function isAuthorizedMember() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && userEmailLower() in [
+          'assamnetsolutions@gmail.com',
+          'rajibhussaindbr@gmail.com'
+        ];
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonNegNumber(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isValidTemplateId(val) {
+      return val in ['original', 'slate-indigo', 'emerald-teal', 'charcoal-gold', 'crimson-navy'];
+    }
+
+    function isValidLogoId(val) {
+      return val in ['original', 'apex-prism', 'nexus-hex', 'emerald-signal', 'charcoal-orbit', 'crimson-bolt', 'monolith-cube'];
+    }
+
+    // ---- Entity Validators ----
+    function isValidWorkspaceProfile(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'templateId', 'businessName', 'businessLine1',
+          'businessLine2', 'tagline', 'proprietor', 'address', 'phone', 'email',
+          'bankName', 'accountNo', 'ifsc', 'gstin', 'terms', 'defaultTitle',
+          'billPrefix', 'nextBillNumber', 'padDigits', 'currencySymbol',
+          'defaultGstEnabled', 'defaultGstRate', 'defaultGstMode',
+          'defaultShowWords', 'defaultShowSignature', 'signatureWidth',
+          'signatureOffsetY', 'useCustomHeader', 'updatedByEmail',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'templateId', 'logoId', 'businessName', 'businessLine1',
+          'businessLine2', 'tagline', 'proprietor', 'address', 'phone', 'email',
+          'bankName', 'accountNo', 'ifsc', 'gstin', 'terms', 'defaultTitle',
+          'billPrefix', 'nextBillNumber', 'padDigits', 'currencySymbol',
+          'defaultGstEnabled', 'defaultGstRate', 'defaultGstMode',
+          'defaultShowWords', 'defaultShowSignature', 'signatureWidth',
+          'signatureOffsetY', 'useCustomHeader', 'upiId', 'upiName',
+          'defaultShowUpiQr', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.workspaceId == 'primary'
+        && isValidTemplateId(data.templateId)
+        && (!('logoId' in data) || isValidLogoId(data.logoId))
+        && isBoundedString(data.businessName, 1, 100)
+        && isBoundedString(data.businessLine1, 0, 50)
+        && isBoundedString(data.businessLine2, 0, 50)
+        && isBoundedString(data.tagline, 0, 120)
+        && isBoundedString(data.proprietor, 0, 100)
+        && isBoundedString(data.address, 0, 200)
+        && isBoundedString(data.phone, 0, 40)
+        && isBoundedString(data.email, 0, 120)
+        && isBoundedString(data.bankName, 0, 100)
+        && isBoundedString(data.accountNo, 0, 50)
+        && isBoundedString(data.ifsc, 0, 20)
+        && isBoundedString(data.gstin, 0, 30)
+        && data.terms is list
+        && data.terms.size() <= 8
+        && (data.terms.size() == 0 || isBoundedString(data.terms[0], 0, 220))
+        && isBoundedString(data.defaultTitle, 1, 40)
+        && isBoundedString(data.billPrefix, 0, 20)
+        && data.nextBillNumber is int && data.nextBillNumber >= 1 && data.nextBillNumber <= 99999999
+        && data.padDigits is int && data.padDigits >= 1 && data.padDigits <= 8
+        && isBoundedString(data.currencySymbol, 1, 5)
+        && data.defaultGstEnabled is bool
+        && isNonNegNumber(data.defaultGstRate, 100)
+        && data.defaultGstMode in ['CGST_SGST', 'IGST']
+        && data.defaultShowWords is bool
+        && data.defaultShowSignature is bool
+        && (data.signatureWidth is int || data.signatureWidth is float) && data.signatureWidth >= 60 && data.signatureWidth <= 280
+        && (data.signatureOffsetY is int || data.signatureOffsetY is float) && data.signatureOffsetY >= -40 && data.signatureOffsetY <= 40
+        && data.useCustomHeader is bool
+        && (!('upiId' in data) || isBoundedString(data.upiId, 0, 100))
+        && (!('upiName' in data) || isBoundedString(data.upiName, 0, 100))
+        && (!('defaultShowUpiQr' in data) || data.defaultShowUpiQr is bool)
+        && isBoundedString(data.updatedByEmail, 1, 120)
+        && data.updatedByEmail.lower() == userEmailLower()
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceSignature(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.workspaceId == 'primary'
+        && isBoundedString(data.dataUrl, 1, 95000)
+        && data.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        && isBoundedString(data.fileName, 0, 120)
+        && isBoundedString(data.updatedByEmail, 1, 120)
+        && data.updatedByEmail.lower() == userEmailLower()
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceBill(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'templateId', 'billNumber', 'billDate',
+          'docTitle', 'customerName', 'customerGstin', 'currencySymbol', 'items',
+          'subtotal', 'discountEnabled', 'discountType', 'discountValue',
+          'discountAmount', 'gstEnabled', 'gstMode', 'gstRate', 'gstAmount',
+          'roundOff', 'grandTotal', 'amountInWords', 'showWords', 'showSignature',
+          'pageCount', 'notes', 'createdByEmail', 'updatedByEmail',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'templateId', 'billNumber', 'billDate',
+          'docTitle', 'customerName', 'customerPhone', 'customerGstin',
+          'currencySymbol', 'items', 'subtotal', 'discountEnabled',
+          'discountType', 'discountValue', 'discountAmount', 'gstEnabled',
+          'gstMode', 'gstRate', 'gstAmount', 'roundOff', 'grandTotal',
+          'amountInWords', 'showWords', 'showSignature', 'showUpiQr',
+          'paymentStatus', 'paidAmount', 'pageCount', 'notes',
+          'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.workspaceId == 'primary'
+        && isValidTemplateId(data.templateId)
+        && isBoundedString(data.billNumber, 1, 40)
+        && isBoundedString(data.billDate, 1, 20)
+        && isBoundedString(data.docTitle, 1, 40)
+        && isBoundedString(data.customerName, 0, 300)
+        && (!('customerPhone' in data) || isBoundedString(data.customerPhone, 0, 30))
+        && isBoundedString(data.customerGstin, 0, 30)
+        && isBoundedString(data.currencySymbol, 1, 5)
+        && data.items is list
+        && data.items.size() <= 100
+        && (data.items.size() == 0 || (
+          data.items[0] is map
+          && data.items[0].keys().hasOnly(['id', 'description', 'qty', 'rate', 'amount'])
+          && isBoundedString(data.items[0].id, 1, 64)
+          && isBoundedString(data.items[0].description, 0, 300)
+          && isBoundedString(data.items[0].qty, 0, 20)
+          && isBoundedString(data.items[0].rate, 0, 20)
+          && isNonNegNumber(data.items[0].amount, 1000000000)
+        ))
+        && isNonNegNumber(data.subtotal, 1000000000)
+        && data.discountEnabled is bool
+        && data.discountType in ['flat', 'percent']
+        && isNonNegNumber(data.discountValue, 1000000000)
+        && isNonNegNumber(data.discountAmount, 1000000000)
+        && data.gstEnabled is bool
+        && data.gstMode in ['CGST_SGST', 'IGST']
+        && isNonNegNumber(data.gstRate, 100)
+        && isNonNegNumber(data.gstAmount, 1000000000)
+        && (data.roundOff is int || data.roundOff is float) && data.roundOff >= -1 && data.roundOff <= 1
+        && isNonNegNumber(data.grandTotal, 1000000000)
+        && isBoundedString(data.amountInWords, 0, 300)
+        && data.showWords is bool
+        && data.showSignature is bool
+        && (!('showUpiQr' in data) || data.showUpiQr is bool)
+        && (!('paymentStatus' in data) || data.paymentStatus in ['paid', 'unpaid', 'partial'])
+        && (!('paidAmount' in data) || isNonNegNumber(data.paidAmount, 1000000000))
+        && data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 20
+        && isBoundedString(data.notes, 0, 300)
+        && isBoundedString(data.createdByEmail, 1, 120)
+        && isBoundedString(data.updatedByEmail, 1, 120)
+        && data.updatedByEmail.lower() == userEmailLower()
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceCustomer(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'name', 'phone', 'gstin',
+          'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'name', 'phone', 'gstin',
+          'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.workspaceId == 'primary'
+        && isBoundedString(data.name, 1, 300)
+        && isBoundedString(data.phone, 0, 30)
+        && isBoundedString(data.gstin, 0, 30)
+        && isBoundedString(data.updatedByEmail, 1, 120)
+        && data.updatedByEmail.lower() == userEmailLower()
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspacePreset(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'description', 'defaultQty', 'defaultRate',
+          'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'description', 'defaultQty', 'defaultRate',
+          'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.workspaceId == 'primary'
+        && isBoundedString(data.description, 1, 300)
+        && isBoundedString(data.defaultQty, 0, 20)
+        && isBoundedString(data.defaultRate, 0, 20)
+        && isBoundedString(data.updatedByEmail, 1, 120)
+        && data.updatedByEmail.lower() == userEmailLower()
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Shared Authorized Workspace: Settings Profile ----
+    match /workspaces/{workspaceId}/settings/{docId} {
+      allow get: if isAuthorizedMember() && workspaceId == 'primary' && docId == 'profile';
+      allow list: if false;
+
+      allow create: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && docId == 'profile'
+        && isValidWorkspaceProfile(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && docId == 'profile'
+        && isValidWorkspaceProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'templateId', 'logoId', 'businessName', 'businessLine1', 'businessLine2',
+            'tagline', 'proprietor', 'address', 'phone', 'email', 'bankName',
+            'accountNo', 'ifsc', 'gstin', 'terms', 'defaultTitle', 'billPrefix',
+            'nextBillNumber', 'padDigits', 'currencySymbol', 'defaultGstEnabled',
+            'defaultGstRate', 'defaultGstMode', 'defaultShowWords',
+            'defaultShowSignature', 'signatureWidth', 'signatureOffsetY',
+            'useCustomHeader', 'upiId', 'upiName', 'defaultShowUpiQr',
+            'updatedByEmail', 'updatedAt'
+          ])
+          ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['nextBillNumber', 'updatedByEmail', 'updatedAt'])
+        );
+
+      allow delete: if false;
+    }
+
+    // ---- Shared Authorized Workspace: Signature / Stamp Asset ----
+    match /workspaces/{workspaceId}/assets/{assetId} {
+      allow get: if isAuthorizedMember() && workspaceId == 'primary' && assetId == 'signature';
+      allow list: if false;
+
+      allow create: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && assetId == 'signature'
+        && isValidWorkspaceSignature(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && assetId == 'signature'
+        && isValidWorkspaceSignature(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'fileName', 'updatedByEmail', 'updatedAt']);
+
+      allow delete: if isAuthorizedMember() && workspaceId == 'primary' && assetId == 'signature';
+    }
+
+    // ---- Shared Authorized Workspace: Bills Collection ----
+    match /workspaces/{workspaceId}/bills/{billId} {
+      allow get: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(billId);
+      allow list: if isAuthorizedMember() && workspaceId == 'primary' && resource.data.workspaceId == 'primary';
+
+      allow create: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && isValidId(billId)
+        && isValidWorkspaceBill(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdByEmail.lower() == userEmailLower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && isValidId(billId)
+        && isValidWorkspaceBill(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'templateId', 'billNumber', 'billDate', 'docTitle', 'customerName',
+            'customerPhone', 'customerGstin', 'currencySymbol', 'items', 'subtotal',
+            'discountEnabled', 'discountType', 'discountValue', 'discountAmount',
+            'gstEnabled', 'gstMode', 'gstRate', 'gstAmount', 'roundOff',
+            'grandTotal', 'amountInWords', 'showWords', 'showSignature',
+            'showUpiQr', 'paymentStatus', 'paidAmount', 'pageCount', 'notes',
+            'updatedByEmail', 'updatedAt'
+          ])
+          ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'paymentStatus', 'paidAmount', 'updatedByEmail', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(billId);
+    }
+
+    // ---- Shared Authorized Workspace: Saved Customers Directory ----
+    match /workspaces/{workspaceId}/customers/{customerId} {
+      allow get: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(customerId);
+      allow list: if isAuthorizedMember() && workspaceId == 'primary' && resource.data.workspaceId == 'primary';
+
+      allow create: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && isValidId(customerId)
+        && isValidWorkspaceCustomer(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && isValidId(customerId)
+        && isValidWorkspaceCustomer(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'phone', 'gstin', 'updatedByEmail', 'updatedAt'
+        ]);
+
+      allow delete: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(customerId);
+    }
+
+    // ---- Shared Authorized Workspace: Service Item Presets ----
+    match /workspaces/{workspaceId}/presets/{presetId} {
+      allow get: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(presetId);
+      allow list: if isAuthorizedMember() && workspaceId == 'primary' && resource.data.workspaceId == 'primary';
+
+      allow create: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && isValidId(presetId)
+        && isValidWorkspacePreset(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedMember()
+        && workspaceId == 'primary'
+        && isValidId(presetId)
+        && isValidWorkspacePreset(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'description', 'defaultQty', 'defaultRate', 'updatedByEmail', 'updatedAt'
+        ]);
+
+      allow delete: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(presetId);
+    }
+
+    // ---- Read-Only Legacy Per-User Access (one-time migration only, strictly allowlisted) ----
+    match /users/{uid}/settings/{docId} {
+      allow get: if isAuthorizedMember() && request.auth.uid == uid && isValidId(uid) && docId == 'profile';
+      allow list, write: if false;
+    }
+
+    match /users/{uid}/assets/{assetId} {
+      allow get: if isAuthorizedMember() && request.auth.uid == uid && isValidId(uid) && assetId == 'signature';
+      allow list, write: if false;
+    }
+
+    match /users/{uid}/bills/{billId} {
+      allow get: if isAuthorizedMember() && request.auth.uid == uid && isValidId(uid) && isValidId(billId);
+      allow list: if isAuthorizedMember() && request.auth.uid == uid && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+  }
+}

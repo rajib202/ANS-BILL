@@ -1,0 +1,6 @@
+{
+  "name": "Assam Net Solutions — Bill & Cash Memo Generator",
+  "description": "Generate pixel-accurate A4 Bill / Cash Memos and Tax Invoices for Assam Net Solutions with multi-page pagination, direct 300-DPI PDF export, A4 printing, and cloud bill history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

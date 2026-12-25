@@ -5,6 +5,7 @@ import {
   Copy,
   FilePlus2,
   Plus,
+  Receipt,
   RotateCcw,
   Save,
   Trash2,
@@ -16,19 +17,33 @@ import {
   BillLineItem,
   BillTemplateId,
   BillTotals,
+  DocType,
   PaymentStatus,
+  QuoteStatus,
   SavedCustomer,
   ServicePreset,
 } from '../types/billing';
 import { computeRowAmount, formatCurrency } from '../lib/billingMath';
-import { BILL_THEMES, createBlankItem, STARTER_SERVICE_PRESETS } from '../lib/defaults';
+import {
+  addDaysIso,
+  BILL_THEMES,
+  createBlankItem,
+  getNextBillNumberForFy,
+  getNextQuoteNumberForFy,
+  isAutoFyBillNumber,
+  isAutoFyQuoteNumber,
+} from '../lib/defaults';
+import { FirmConfig } from '../lib/firms';
+import { SwipeCarousel } from './SwipeCarousel';
 
 interface BillEditorPanelProps {
   bill: BillDraft;
   totals: BillTotals;
+  firm: FirmConfig;
   defaultTemplateId: BillTemplateId;
   customers: SavedCustomer[];
   presets: ServicePreset[];
+  existingBillNumbers: string[];
   hasUpiId: boolean;
   onChange: (next: BillDraft) => void;
   onNewBill: () => void;
@@ -36,20 +51,30 @@ interface BillEditorPanelProps {
   onSaveCustomerQuick: (customer: { name: string; phone: string; gstin: string }) => Promise<void>;
   onOpenSettings: () => void;
   onClearRows: () => void;
+  onMakeReceipt?: () => void;
   isSaving: boolean;
   isDirty: boolean;
   hasSignature: boolean;
   pageCount: number;
 }
 
-const TITLE_PRESETS = ['BILL / CASH MEMO', 'TAX INVOICE', 'QUOTATION / ESTIMATE', 'PROFORMA INVOICE'];
+const TITLE_PRESETS = [
+  'BILL / CASH MEMO',
+  'TAX INVOICE',
+  'QUOTATION',
+  'ESTIMATE',
+  'QUOTATION / ESTIMATE',
+  'PROFORMA INVOICE',
+];
 
 export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
   bill,
   totals,
+  firm,
   defaultTemplateId,
   customers,
   presets,
+  existingBillNumbers,
   hasUpiId,
   onChange,
   onNewBill,
@@ -57,6 +82,7 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
   onSaveCustomerQuick,
   onOpenSettings,
   onClearRows,
+  onMakeReceipt,
   isSaving,
   isDirty,
   hasSignature,
@@ -87,13 +113,13 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
 
   const activePresetList = useMemo(() => {
     if (presets.length > 0) return presets;
-    return STARTER_SERVICE_PRESETS.map((p, idx) => ({
-      id: `starter_${idx}`,
+    return firm.starterPresets.map((p, idx) => ({
+      id: `starter_${firm.id}_${idx}`,
       description: p.description,
       defaultQty: p.defaultQty,
       defaultRate: p.defaultRate,
     }));
-  }, [presets]);
+  }, [presets, firm.starterPresets, firm.id]);
 
   const applyCustomer = (c: SavedCustomer) => {
     onChange({
@@ -194,14 +220,74 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
     onChange({ ...bill, items: next });
   };
 
+  const isQuote = bill.docType === 'quote';
+
+  const isDuplicateNumber = useMemo(() => {
+    if (bill.id) return false;
+    const normalized = bill.billNumber.trim().toLowerCase();
+    if (!normalized) return false;
+    return existingBillNumbers.some((n) => String(n || '').trim().toLowerCase() === normalized);
+  }, [bill.id, bill.billNumber, existingBillNumbers]);
+
+  const handleToggleDocType = (nextType: DocType) => {
+    if (nextType === (bill.docType || 'bill')) return;
+    if (nextType === 'quote') {
+      const nextNo =
+        !bill.id &&
+        (!bill.billNumber.trim() ||
+          isAutoFyBillNumber(bill.billNumber, firm.billPrefix))
+          ? getNextQuoteNumberForFy(existingBillNumbers, bill.billDate, firm.billPrefix)
+          : bill.billNumber;
+      const nextTitle =
+        bill.docTitle === 'BILL / CASH MEMO' || bill.docTitle === 'TAX INVOICE'
+          ? 'QUOTATION'
+          : bill.docTitle;
+      onChange({
+        ...bill,
+        docType: 'quote',
+        billNumber: nextNo,
+        docTitle: nextTitle,
+        validUntil: bill.validUntil || addDaysIso(bill.billDate, 15),
+        quoteStatus: bill.quoteStatus || 'draft',
+      });
+    } else {
+      const nextNo =
+        !bill.id &&
+        (!bill.billNumber.trim() ||
+          isAutoFyQuoteNumber(bill.billNumber, firm.billPrefix))
+          ? getNextBillNumberForFy(existingBillNumbers, bill.billDate, firm.billPrefix)
+          : bill.billNumber;
+      const nextTitle =
+        bill.docTitle === 'QUOTATION' ||
+        bill.docTitle === 'ESTIMATE' ||
+        bill.docTitle === 'QUOTATION / ESTIMATE'
+          ? bill.gstEnabled
+            ? 'TAX INVOICE'
+            : 'BILL / CASH MEMO'
+          : bill.docTitle;
+      onChange({
+        ...bill,
+        docType: 'bill',
+        billNumber: nextNo,
+        docTitle: nextTitle,
+      });
+    }
+  };
+
   const handleToggleGst = (checked: boolean) => {
-    const nextTitle =
-      checked && bill.docTitle === 'BILL / CASH MEMO'
-        ? 'TAX INVOICE'
-        : !checked && bill.docTitle === 'TAX INVOICE'
-        ? 'BILL / CASH MEMO'
-        : bill.docTitle;
-    onChange({ ...bill, gstEnabled: checked, docTitle: nextTitle });
+    const nextTitle = isQuote
+      ? bill.docTitle
+      : checked && bill.docTitle === 'BILL / CASH MEMO'
+      ? 'TAX INVOICE'
+      : !checked && bill.docTitle === 'TAX INVOICE'
+      ? 'BILL / CASH MEMO'
+      : bill.docTitle;
+    onChange({
+      ...bill,
+      gstEnabled: checked,
+      showHsn: checked ? true : bill.showHsn,
+      docTitle: nextTitle,
+    });
   };
 
   return (
@@ -210,7 +296,13 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
       <div className="px-3 sm:px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 bg-white">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <h2 className="text-sm font-semibold text-slate-900 truncate">
-            {bill.id ? 'Editing Bill' : 'New Bill'}
+            {isQuote
+              ? bill.id
+                ? 'Editing Quote'
+                : 'New Quote'
+              : bill.id
+              ? 'Editing Bill'
+              : 'New Bill'}
           </h2>
           <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
           <span className="text-xs text-slate-500 whitespace-nowrap tabular-nums hidden sm:inline">
@@ -223,7 +315,24 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
             </>
           )}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <SwipeCarousel
+          className="min-w-0"
+          contentClassName="flex items-center gap-1.5 min-w-max justify-end"
+          fadeColor="#ffffff"
+          fadeWidth={18}
+          ariaLabel="Bill editor actions"
+        >
+          {onMakeReceipt && !isQuote && (
+            <button
+              type="button"
+              onClick={onMakeReceipt}
+              title="Create payment receipt from this bill"
+              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Receipt</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onNewBill}
@@ -237,40 +346,131 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
             type="button"
             onClick={onSaveBill}
             disabled={isSaving}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2D5E] rounded-md hover:bg-[#15538E] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white rounded-md hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            style={{ backgroundColor: firm.accentHex }}
           >
             <Save className="w-3.5 h-3.5" />
-            {isSaving ? 'Saving...' : bill.id ? 'Update' : 'Save Bill'}
+            {isSaving
+              ? 'Saving...'
+              : bill.id
+              ? 'Update'
+              : isQuote
+              ? 'Save Quote'
+              : 'Save Bill'}
           </button>
-        </div>
+        </SwipeCarousel>
       </div>
 
       {/* Scrollable Editor Fields */}
       <div className="flex-1 overflow-y-auto clean-scroll p-3 sm:p-4 space-y-5">
         {/* Document Meta Section */}
         <section className="space-y-3">
+          {/* Document Mode Toggle: Bill vs Quotation */}
+          <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => handleToggleDocType('bill')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                !isQuote ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Bill / Invoice
+            </button>
+            <button
+              type="button"
+              onClick={() => handleToggleDocType('quote')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                isQuote ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Quote / Estimate
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Bill No.</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {isQuote ? 'Quote No.' : 'Bill No.'}
+              </label>
               <input
                 type="text"
                 maxLength={40}
                 value={bill.billNumber}
                 onChange={(e) => onChange({ ...bill, billNumber: e.target.value })}
-                placeholder="ANS-001"
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30 focus:border-[#1394CC]"
+                placeholder={
+                  isQuote
+                    ? getNextQuoteNumberForFy(existingBillNumbers, bill.billDate, firm.billPrefix)
+                    : getNextBillNumberForFy(existingBillNumbers, bill.billDate, firm.billPrefix)
+                }
+                className={`w-full px-3 py-2 text-sm font-mono tabular-nums text-slate-900 bg-white border rounded-md focus:outline-none focus:ring-2 focus:ring-slate-300 ${
+                  isDuplicateNumber ? 'border-amber-400 bg-amber-50/40' : 'border-slate-200 focus:border-slate-400'
+                }`}
               />
+              {isDuplicateNumber && (
+                <p className="text-[11px] font-medium text-amber-700 mt-1">
+                  This {isQuote ? 'quote' : 'bill'} number already exists in History.
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Date</label>
               <input
                 type="date"
                 value={bill.billDate}
-                onChange={(e) => onChange({ ...bill, billDate: e.target.value })}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  const shouldUpdateNo =
+                    !bill.id &&
+                    (!bill.billNumber.trim() ||
+                      (isQuote
+                        ? isAutoFyQuoteNumber(bill.billNumber, firm.billPrefix)
+                        : isAutoFyBillNumber(bill.billNumber, firm.billPrefix)));
+                  onChange({
+                    ...bill,
+                    billDate: nextDate,
+                    billNumber: shouldUpdateNo
+                      ? isQuote
+                        ? getNextQuoteNumberForFy(existingBillNumbers, nextDate, firm.billPrefix)
+                        : getNextBillNumberForFy(existingBillNumbers, nextDate, firm.billPrefix)
+                      : bill.billNumber,
+                  });
+                }}
                 className="w-full px-3 py-2 text-sm tabular-nums text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30 focus:border-[#1394CC]"
               />
             </div>
           </div>
+
+          {isQuote && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Valid Until
+                </label>
+                <input
+                  type="date"
+                  value={bill.validUntil || ''}
+                  onChange={(e) => onChange({ ...bill, validUntil: e.target.value })}
+                  className="w-full px-3 py-2 text-sm tabular-nums text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30 focus:border-[#1394CC]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Quote Status
+                </label>
+                <select
+                  value={bill.quoteStatus || 'draft'}
+                  onChange={(e) =>
+                    onChange({ ...bill, quoteStatus: e.target.value as QuoteStatus })
+                  }
+                  className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30 focus:border-[#1394CC]"
+                >
+                  <option value="draft">Draft</option>
+                  <option value="sent">Sent</option>
+                  <option value="accepted">Accepted</option>
+                </select>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -322,7 +522,8 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                   type="button"
                   onClick={handleQuickSaveCustomer}
                   disabled={savingCustomer}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F2D5E] hover:underline disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline disabled:opacity-50 cursor-pointer"
+                  style={{ color: firm.accentHex }}
                 >
                   <UserPlus className="w-3 h-3" />
                   {savingCustomer ? 'Saving...' : 'Save Customer'}
@@ -360,7 +561,7 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                       e.preventDefault();
                       applyCustomer(c);
                     }}
-                    className="w-full text-left px-3 py-2 hover:bg-[#EFF6FC] transition-colors cursor-pointer"
+                    className="w-full text-left px-3 py-2 hover:bg-slate-50 transition-colors cursor-pointer"
                   >
                     <div className="text-xs font-semibold text-slate-900 truncate">{c.name}</div>
                     {(c.phone || c.gstin) && (
@@ -425,7 +626,12 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPresetPicker((prev) => !prev)}
-                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-[#0F2D5E] bg-[#EFF6FC] border border-[#C6DCEF] rounded-md hover:bg-[#E1EEF9] whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium border rounded-md hover:opacity-85 whitespace-nowrap cursor-pointer"
+                style={{
+                  color: firm.accentHex,
+                  backgroundColor: firm.accentSoftBg,
+                  borderColor: firm.accentSoftBorder,
+                }}
               >
                 <Zap className="w-3 h-3" />
                 Presets
@@ -461,7 +667,7 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                     key={preset.id}
                     type="button"
                     onClick={() => insertPresetItem(preset)}
-                    className="w-full text-left px-2.5 py-1.5 bg-white border border-slate-200 rounded hover:border-[#1394CC] hover:bg-[#EFF6FC]/50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    className="w-full text-left px-2.5 py-1.5 bg-white border border-slate-200 rounded hover:border-slate-400 hover:bg-slate-50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
                   >
                     <span className="text-xs text-slate-800 truncate">{preset.description}</span>
                     {preset.defaultRate && (
@@ -477,7 +683,8 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="text-[11px] font-medium text-[#0F2D5E] hover:underline cursor-pointer"
+                  className="text-[11px] font-medium hover:underline cursor-pointer"
+                  style={{ color: firm.accentHex }}
                 >
                   Customize presets in Settings →
                 </button>
@@ -541,7 +748,22 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 pl-7">
+                <div className={`grid ${bill.showHsn ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-2 pl-7`}>
+                  {bill.showHsn && (
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-0.5">HSN / SAC</label>
+                      <input
+                        type="text"
+                        maxLength={20}
+                        value={item.hsnCode || ''}
+                        onChange={(e) =>
+                          updateItem(item.id, { hsnCode: e.target.value.toUpperCase() })
+                        }
+                        placeholder="998314"
+                        className="w-full px-2 py-1 text-sm font-mono uppercase text-slate-900 bg-white border border-slate-200 rounded focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30 focus:border-[#1394CC]"
+                      />
+                    </div>
+                  )}
                   <div>
                     <label className="block text-[11px] text-slate-500 mb-0.5">Qty</label>
                     <input
@@ -581,7 +803,12 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
             type="button"
             onClick={addRow}
             disabled={bill.items.length >= 100}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F2D5E] bg-[#EFF6FC] border border-[#C6DCEF] rounded-md hover:bg-[#E1EEF9] disabled:opacity-50 transition-colors cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-md hover:opacity-85 disabled:opacity-50 transition-opacity cursor-pointer"
+            style={{
+              color: firm.accentHex,
+              backgroundColor: firm.accentSoftBg,
+              borderColor: firm.accentSoftBorder,
+            }}
           >
             <Plus className="w-3.5 h-3.5" />
             Add Line Item
@@ -603,7 +830,8 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                   type="checkbox"
                   checked={bill.discountEnabled}
                   onChange={(e) => onChange({ ...bill, discountEnabled: e.target.checked })}
-                  className="w-4 h-4 accent-[#0F2D5E] cursor-pointer"
+                  className="w-4 h-4 cursor-pointer"
+                style={{ accentColor: firm.accentHex }}
                 />
               </label>
               {bill.discountEnabled && (
@@ -647,7 +875,8 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                   type="checkbox"
                   checked={bill.gstEnabled}
                   onChange={(e) => handleToggleGst(e.target.checked)}
-                  className="w-4 h-4 accent-[#0F2D5E] cursor-pointer"
+                  className="w-4 h-4 cursor-pointer"
+                  style={{ accentColor: firm.accentHex }}
                 />
               </label>
               {bill.gstEnabled && (
@@ -681,6 +910,18 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
               )}
             </div>
 
+            {/* HSN / SAC code column toggle */}
+            <label className="flex items-center justify-between cursor-pointer select-none">
+              <span className="text-sm text-slate-700">Show HSN / SAC Column</span>
+              <input
+                type="checkbox"
+                checked={Boolean(bill.showHsn)}
+                onChange={(e) => onChange({ ...bill, showHsn: e.target.checked })}
+                className="w-4 h-4 cursor-pointer"
+                style={{ accentColor: firm.accentHex }}
+              />
+            </label>
+
             {/* Amount in words toggle */}
             <label className="flex items-center justify-between cursor-pointer select-none">
               <span className="text-sm text-slate-700">Show Amount in Words</span>
@@ -688,7 +929,8 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                 type="checkbox"
                 checked={bill.showWords}
                 onChange={(e) => onChange({ ...bill, showWords: e.target.checked })}
-                className="w-4 h-4 accent-[#0F2D5E] cursor-pointer"
+                className="w-4 h-4 cursor-pointer"
+                style={{ accentColor: firm.accentHex }}
               />
             </label>
 
@@ -697,108 +939,118 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
               <span className="text-sm text-slate-700">
                 Show Signature / Stamp
                 <span className="text-xs text-slate-400 ml-1.5">
-                  {hasSignature ? '(custom)' : '(official default)'}
+                  {hasSignature
+                    ? '(custom)'
+                    : firm.hasDefaultStamp
+                    ? '(official default)'
+                    : '(not uploaded)'}
                 </span>
               </span>
               <input
                 type="checkbox"
                 checked={bill.showSignature}
                 onChange={(e) => onChange({ ...bill, showSignature: e.target.checked })}
-                className="w-4 h-4 accent-[#0F2D5E] cursor-pointer"
+                className="w-4 h-4 cursor-pointer"
+                style={{ accentColor: firm.accentHex }}
               />
             </label>
 
-            {/* UPI QR toggle */}
-            <div className="space-y-1">
-              <label className="flex items-center justify-between cursor-pointer select-none">
-                <span className="text-sm text-slate-700">Show UPI Payment QR</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(bill.showUpiQr)}
-                  onChange={(e) => onChange({ ...bill, showUpiQr: e.target.checked })}
-                  className="w-4 h-4 accent-[#0F2D5E] cursor-pointer"
-                />
-              </label>
-              {bill.showUpiQr && !hasUpiId && (
-                <p className="text-[11px] text-amber-700">
-                  Add your UPI ID in{' '}
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="underline font-semibold cursor-pointer"
-                  >
-                    Settings
-                  </button>{' '}
-                  to display the QR code on bills.
-                </p>
-              )}
-            </div>
-
-            {/* Payment status */}
-            <div className="pt-2 border-t border-slate-100 space-y-2">
-              <label className="block text-xs font-medium text-slate-700">
-                Payment Status (for History tracking only)
-              </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'unpaid', label: 'Unpaid', activeCls: 'bg-rose-50 border-rose-300 text-rose-800' },
-                    { id: 'partial', label: 'Partial', activeCls: 'bg-amber-50 border-amber-300 text-amber-800' },
-                    { id: 'paid', label: 'Paid', activeCls: 'bg-emerald-50 border-emerald-300 text-emerald-800' },
-                  ] as const
-                ).map((opt) => {
-                  const selected = (bill.paymentStatus || 'unpaid') === opt.id;
-                  return (
+            {/* UPI QR toggle (hidden on quotes) */}
+            {!isQuote && (
+              <div className="space-y-1">
+                <label className="flex items-center justify-between cursor-pointer select-none">
+                  <span className="text-sm text-slate-700">Show UPI Payment QR</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(bill.showUpiQr)}
+                    onChange={(e) => onChange({ ...bill, showUpiQr: e.target.checked })}
+                    className="w-4 h-4 cursor-pointer"
+                    style={{ accentColor: firm.accentHex }}
+                  />
+                </label>
+                {bill.showUpiQr && !hasUpiId && (
+                  <p className="text-[11px] text-amber-700">
+                    Add your UPI ID in{' '}
                     <button
-                      key={opt.id}
                       type="button"
-                      onClick={() => {
-                        const nextStatus: PaymentStatus = opt.id;
-                        const nextPaid =
-                          nextStatus === 'paid'
-                            ? totals.grandTotal
-                            : nextStatus === 'unpaid'
-                              ? 0
-                              : bill.paidAmount || 0;
+                      onClick={onOpenSettings}
+                      className="underline font-semibold cursor-pointer"
+                    >
+                      Settings
+                    </button>{' '}
+                    to display the QR code on bills.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Payment status (for bills only) */}
+            {!isQuote && (
+              <div className="pt-2 border-t border-slate-100 space-y-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Payment Status (for History tracking only)
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'unpaid', label: 'Unpaid', activeCls: 'bg-rose-50 border-rose-300 text-rose-800' },
+                      { id: 'partial', label: 'Partial', activeCls: 'bg-amber-50 border-amber-300 text-amber-800' },
+                      { id: 'paid', label: 'Paid', activeCls: 'bg-emerald-50 border-emerald-300 text-emerald-800' },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = (bill.paymentStatus || 'unpaid') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          const nextStatus: PaymentStatus = opt.id;
+                          const nextPaid =
+                            nextStatus === 'paid'
+                              ? totals.grandTotal
+                              : nextStatus === 'unpaid'
+                                ? 0
+                                : bill.paidAmount || 0;
+                          onChange({
+                            ...bill,
+                            paymentStatus: nextStatus,
+                            paidAmount: nextPaid,
+                          });
+                        }}
+                        className={`px-2 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                          selected
+                            ? opt.activeCls
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {bill.paymentStatus === 'partial' && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <label className="text-xs text-slate-600 whitespace-nowrap">
+                      Amount Paid ({bill.currencySymbol})
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={bill.paidAmount || ''}
+                      onChange={(e) =>
                         onChange({
                           ...bill,
-                          paymentStatus: nextStatus,
-                          paidAmount: nextPaid,
-                        });
-                      }}
-                      className={`px-2 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
-                        selected
-                          ? opt.activeCls
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+                          paidAmount: Math.max(0, parseFloat(e.target.value) || 0),
+                        })
+                      }
+                      placeholder="0.00"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
+                    />
+                  </div>
+                )}
               </div>
-              {bill.paymentStatus === 'partial' && (
-                <div className="flex items-center gap-2 pt-0.5">
-                  <label className="text-xs text-slate-600 whitespace-nowrap">
-                    Amount Paid ({bill.currencySymbol})
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={bill.paidAmount || ''}
-                    onChange={(e) =>
-                      onChange({
-                        ...bill,
-                        paidAmount: Math.max(0, parseFloat(e.target.value) || 0),
-                      })
-                    }
-                    placeholder="0.00"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
-                  />
-                </div>
-              )}
-            </div>
+            )}
           </div>
 
           <div className="pt-1">
@@ -828,7 +1080,10 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
               </div>
             )}
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-[#0F2D5E]">
+          <div
+            className="text-xl font-bold font-mono tabular-nums"
+            style={{ color: firm.accentHex }}
+          >
             {formatCurrency(totals.grandTotal, bill.currencySymbol)}
           </div>
         </div>

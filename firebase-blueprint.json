@@ -1,8 +1,8 @@
 {
   "entities": {
     "BusinessProfile": {
-      "title": "Shared Business Profile & Settings",
-      "description": "Shared company identity, active bill design theme, bank details, terms & conditions, bill numbering sequence, and default print settings.",
+      "title": "Firm Business Profile & Settings",
+      "description": "Firm-specific company identity, active bill design theme, bank details, terms & conditions, bill numbering sequence, and default print settings.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -10,14 +10,26 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "workspaceId": {
+          "type": "string",
+          "enum": ["primary", "aqua-pets", "dcg", "prokrit"]
+        },
         "templateId": {
           "type": "string",
-          "enum": ["original", "slate-indigo", "emerald-teal", "charcoal-gold", "crimson-navy"]
+          "enum": [
+            "original",
+            "slate-indigo",
+            "emerald-teal",
+            "charcoal-gold",
+            "crimson-navy",
+            "aquatic-wave",
+            "carbon-motorsport",
+            "prokrit-emerald"
+          ]
         },
         "logoId": {
           "type": "string",
-          "enum": ["original", "apex-prism", "nexus-hex", "emerald-signal", "charcoal-orbit", "crimson-bolt", "monolith-cube"]
+          "enum": ["original", "apex-prism", "aqua-pets", "dcg", "prokrit"]
         },
         "businessName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "businessLine1": { "type": "string", "maxLength": 50 },
@@ -88,8 +100,8 @@
       ]
     },
     "SignatureAsset": {
-      "title": "Shared Signature or Stamp Asset",
-      "description": "Lightweight compressed signature/stamp image data isolated from bills and settings.",
+      "title": "Firm Signature or Stamp Asset",
+      "description": "Lightweight compressed signature/stamp image data isolated per firm.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -97,7 +109,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "workspaceId": {
+          "type": "string",
+          "enum": ["primary", "aqua-pets", "dcg", "prokrit"]
+        },
         "dataUrl": {
           "type": "string",
           "minLength": 1,
@@ -111,8 +126,8 @@
       "required": ["ownerId", "workspaceId", "dataUrl", "fileName", "updatedByEmail", "updatedAt"]
     },
     "Bill": {
-      "title": "Shared Bill / Cash Memo",
-      "description": "Bill / Cash Memo or Tax Invoice accessible strictly to allowlisted workspace accounts.",
+      "title": "Firm Bill / Cash Memo",
+      "description": "Bill / Cash Memo or Tax Invoice scoped strictly to its firm workspace and accessible to allowlisted accounts.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -120,19 +135,35 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "workspaceId": {
+          "type": "string",
+          "enum": ["primary", "aqua-pets", "dcg", "prokrit"]
+        },
         "templateId": {
           "type": "string",
-          "enum": ["original", "slate-indigo", "emerald-teal", "charcoal-gold", "crimson-navy"]
+          "enum": [
+            "original",
+            "slate-indigo",
+            "emerald-teal",
+            "charcoal-gold",
+            "crimson-navy",
+            "aquatic-wave",
+            "carbon-motorsport",
+            "prokrit-emerald"
+          ]
         },
         "billNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
         "billDate": { "type": "string", "minLength": 1, "maxLength": 20 },
         "docTitle": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "docType": { "type": "string", "enum": ["bill", "quote"] },
+        "validUntil": { "type": "string", "maxLength": 20 },
+        "quoteStatus": { "type": "string", "enum": ["draft", "sent", "accepted"] },
+        "showHsn": { "type": "boolean" },
         "customerName": { "type": "string", "maxLength": 300 },
         "customerPhone": { "type": "string", "maxLength": 30 },
         "customerGstin": { "type": "string", "maxLength": 30 },
         "currencySymbol": { "type": "string", "minLength": 1, "maxLength": 5 },
-        "items": { "type": "array", "description": "Up to 100 line item objects." },
+        "items": { "type": "array", "description": "Up to 100 line item objects with optional hsnCode." },
         "subtotal": { "type": "number" },
         "discountEnabled": { "type": "boolean" },
         "discountType": { "type": "string", "enum": ["flat", "percent"] },
@@ -192,7 +223,7 @@
     },
     "Customer": {
       "title": "Saved Customer Directory Entry",
-      "description": "Reusable customer contact entry shared across the allowlisted workspace.",
+      "description": "Reusable customer contact entry isolated per firm workspace.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -200,7 +231,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "workspaceId": {
+          "type": "string",
+          "enum": ["primary", "aqua-pets", "dcg", "prokrit"]
+        },
         "name": { "type": "string", "minLength": 1, "maxLength": 300 },
         "phone": { "type": "string", "maxLength": 30 },
         "gstin": { "type": "string", "maxLength": 30 },
@@ -221,7 +255,7 @@
     },
     "ServicePreset": {
       "title": "Reusable Service Item Preset",
-      "description": "Common service line item preset with default quantity and rate for fast billing.",
+      "description": "Common service/product line item preset isolated per firm workspace.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -229,7 +263,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "workspaceId": { "type": "string", "enum": ["primary"] },
+        "workspaceId": {
+          "type": "string",
+          "enum": ["primary", "aqua-pets", "dcg", "prokrit"]
+        },
         "description": { "type": "string", "minLength": 1, "maxLength": 300 },
         "defaultQty": { "type": "string", "maxLength": 20 },
         "defaultRate": { "type": "string", "maxLength": 20 },
@@ -247,28 +284,113 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Receipt": {
+      "title": "Firm Payment Receipt (1/3 A4)",
+      "description": "Payment acknowledgment voucher scoped strictly to its firm workspace and accessible to allowlisted accounts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "enum": ["primary", "aqua-pets", "dcg", "prokrit"]
+        },
+        "templateId": {
+          "type": "string",
+          "enum": [
+            "original",
+            "slate-indigo",
+            "emerald-teal",
+            "charcoal-gold",
+            "crimson-navy",
+            "aquatic-wave",
+            "carbon-motorsport",
+            "prokrit-emerald"
+          ]
+        },
+        "receiptNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "receiptDate": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "currencySymbol": { "type": "string", "minLength": 1, "maxLength": 5 },
+        "receivedFrom": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerGstin": { "type": "string", "maxLength": 30 },
+        "amountReceived": { "type": "number" },
+        "amountInWords": { "type": "string", "maxLength": 300 },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["cash", "upi", "bank_transfer", "cheque", "card"]
+        },
+        "referenceNo": { "type": "string", "maxLength": 80 },
+        "instrumentDate": { "type": "string", "maxLength": 20 },
+        "paymentFor": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 240 },
+        "linkedBillId": { "type": "string", "maxLength": 128 },
+        "linkedBillNumber": { "type": "string", "maxLength": 40 },
+        "linkedBillTotal": { "type": "number" },
+        "balanceAfterPayment": { "type": "number" },
+        "showStamp": { "type": "boolean" },
+        "createdByEmail": { "type": "string", "maxLength": 120 },
+        "updatedByEmail": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "templateId",
+        "receiptNumber",
+        "receiptDate",
+        "currencySymbol",
+        "receivedFrom",
+        "customerPhone",
+        "customerGstin",
+        "amountReceived",
+        "amountInWords",
+        "paymentMode",
+        "referenceNo",
+        "instrumentDate",
+        "paymentFor",
+        "notes",
+        "linkedBillId",
+        "linkedBillNumber",
+        "linkedBillTotal",
+        "balanceAfterPayment",
+        "showStamp",
+        "createdByEmail",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/workspaces/{workspaceId}/settings/{docId}": {
       "schema": { "$ref": "#/entities/BusinessProfile" },
-      "description": "Shared business settings & active bill theme (workspaceId = primary, docId = profile)."
+      "description": "Firm business settings & active bill theme (workspaceId in primary|aqua-pets|dcg|prokrit, docId = profile)."
     },
     "/workspaces/{workspaceId}/assets/{assetId}": {
       "schema": { "$ref": "#/entities/SignatureAsset" },
-      "description": "Shared compressed signature/stamp asset (workspaceId = primary, assetId = signature)."
+      "description": "Firm compressed signature/stamp asset (workspaceId in primary|aqua-pets|dcg|prokrit, assetId = signature)."
     },
     "/workspaces/{workspaceId}/bills/{billId}": {
       "schema": { "$ref": "#/entities/Bill" },
-      "description": "Shared Bill / Cash Memo and Tax Invoice documents strictly for allowlisted emails."
+      "description": "Firm Bill / Cash Memo and Tax Invoice documents strictly isolated per firm."
     },
     "/workspaces/{workspaceId}/customers/{customerId}": {
       "schema": { "$ref": "#/entities/Customer" },
-      "description": "Shared saved customer directory strictly for allowlisted emails."
+      "description": "Firm saved customer directory strictly isolated per firm."
     },
     "/workspaces/{workspaceId}/presets/{presetId}": {
       "schema": { "$ref": "#/entities/ServicePreset" },
-      "description": "Shared reusable service item presets strictly for allowlisted emails."
+      "description": "Firm reusable service/product item presets strictly isolated per firm."
+    },
+    "/workspaces/{workspaceId}/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/Receipt" },
+      "description": "Firm 1/3 A4 payment receipts strictly isolated per firm."
     }
   }
 }

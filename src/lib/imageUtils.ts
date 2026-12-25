@@ -4,12 +4,18 @@ const MAX_DATA_URL_LENGTH = 88000;
  * Resizes and compresses an uploaded signature/stamp image client-side so it remains crisp
  * over the Authorized Signatory line while staying strictly under Firestore size caps.
  */
+const ALLOWED_SIGNATURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MAX_UPLOAD_FILE_BYTES = 10 * 1024 * 1024;
+
 export async function compressSignatureImage(
   file: File,
   removeWhiteBg = false
 ): Promise<{ dataUrl: string; fileName: string }> {
-  if (!file.type.startsWith('image/')) {
+  if (!ALLOWED_SIGNATURE_TYPES.has(file.type)) {
     throw new Error('Please choose a PNG, JPG, or WebP image.');
+  }
+  if (file.size > MAX_UPLOAD_FILE_BYTES) {
+    throw new Error('Image file is too large. Please choose a file under 10 MB.');
   }
 
   const rawDataUrl = await new Promise<string>((resolve, reject) => {

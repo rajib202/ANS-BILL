@@ -173,6 +173,82 @@ export function buildWhatsAppShareUrl(params: {
     : `https://wa.me/?text=${text}`;
 }
 
+export function buildWhatsAppReceiptShareUrl(params: {
+  phone?: string;
+  businessName: string;
+  receiptNumber: string;
+  receiptDate: string;
+  receivedFrom?: string;
+  amountLabel: string;
+  paymentModeLabel: string;
+  referenceNo?: string;
+  linkedBillNumber?: string;
+}): string {
+  const digits = String(params.phone || '').replace(/\D/g, '');
+  let normalizedPhone = '';
+  if (digits.length === 10) {
+    normalizedPhone = `91${digits}`;
+  } else if (digits.length >= 11 && digits.length <= 15) {
+    normalizedPhone = digits;
+  }
+
+  const lines = [
+    `Hello${params.receivedFrom ? ` ${params.receivedFrom.split('\n')[0].trim()}` : ''},`,
+    `Thank you for your payment to *${params.businessName || 'Assam Net Solutions'}*.`,
+    `Receipt No.: *${params.receiptNumber}*`,
+    `Date: ${params.receiptDate}`,
+    `Amount Received: *${params.amountLabel}*`,
+    `Payment Mode: ${params.paymentModeLabel}`,
+  ];
+  if (params.referenceNo?.trim()) {
+    lines.push(`Ref. / UTR: ${params.referenceNo.trim()}`);
+  }
+  if (params.linkedBillNumber?.trim()) {
+    lines.push(`Against Bill No.: ${params.linkedBillNumber.trim()}`);
+  }
+  lines.push('', 'Payment acknowledged with thanks!');
+
+  const text = encodeURIComponent(lines.join('\n'));
+  return normalizedPhone
+    ? `https://wa.me/${normalizedPhone}?text=${text}`
+    : `https://wa.me/?text=${text}`;
+}
+
+export function buildWhatsAppDueReminderUrl(params: {
+  phone?: string;
+  businessName: string;
+  customerName: string;
+  balanceLabel: string;
+  pendingBillNumbers: string[];
+  upiId?: string;
+}): string {
+  const digits = String(params.phone || '').replace(/\D/g, '');
+  let normalizedPhone = '';
+  if (digits.length === 10) {
+    normalizedPhone = `91${digits}`;
+  } else if (digits.length >= 11 && digits.length <= 15) {
+    normalizedPhone = digits;
+  }
+
+  const lines = [
+    `Hello ${params.customerName.split('\n')[0].trim()},`,
+    `This is a polite payment reminder from *${params.businessName || 'Assam Net Solutions'}*.`,
+    `Pending Balance Due: *${params.balanceLabel}*`,
+  ];
+  if (params.pendingBillNumbers.length > 0) {
+    lines.push(`Pending Bill(s): ${params.pendingBillNumbers.slice(0, 6).join(', ')}`);
+  }
+  if (params.upiId?.trim()) {
+    lines.push(`Pay via UPI: ${params.upiId.trim()}`);
+  }
+  lines.push('', 'Please let us know once paid. Thank you!');
+
+  const text = encodeURIComponent(lines.join('\n'));
+  return normalizedPhone
+    ? `https://wa.me/${normalizedPhone}?text=${text}`
+    : `https://wa.me/?text=${text}`;
+}
+
 /**
  * Prints rendered `.a4-export-page` nodes through a dedicated isolated A4 iframe
  * so preview zoom transforms, flex layouts, and mobile pane visibility never break print.
@@ -214,51 +290,56 @@ export async function printPagesReliably(
       }, 1500);
     };
 
-    const safeTitle = (title || 'Assam Net Solutions Bill').replace(/[<>&"]/g, '');
-    const pagesHtml = dataUrls
-      .map(
-        (url, idx) =>
-          `<div class="sheet"><img src="${url}" alt="Page ${idx + 1}" /></div>`
-      )
-      .join('');
+    const safeTitle = (title || 'Business Billing Document')
+      .replace(/[<>&"'`\r\n]/g, '')
+      .trim()
+      .slice(0, 120) || 'Business Billing Document';
 
-    const html = `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>${safeTitle}</title>
-  <style>
-    @page { size: A4 portrait; margin: 0; }
-    html, body { margin: 0; padding: 0; background: #fff; }
-    .sheet {
-      width: 210mm;
-      height: 297mm;
-      margin: 0;
-      padding: 0;
-      page-break-after: always;
-      break-after: page;
-      overflow: hidden;
-    }
-    .sheet:last-child { page-break-after: auto; break-after: auto; }
-    img { width: 210mm; height: 297mm; display: block; object-fit: fill; }
-  </style>
-</head>
-<body>${pagesHtml}</body>
-</html>`;
+    const PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+    const safeDataUrls = dataUrls.filter((url) => PNG_DATA_URL_RE.test(url));
 
     document.body.appendChild(iframe);
 
     const doc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (!doc || !iframe.contentWindow) {
+    if (!doc || !iframe.contentWindow || safeDataUrls.length === 0) {
       cleanup();
       window.print();
       resolve('native');
       return;
     }
 
-    doc.open();
-    doc.write(html);
-    doc.close();
+    doc.title = safeTitle;
+    const head = doc.head || doc.getElementsByTagName('head')[0];
+    if (head) {
+      head.replaceChildren();
+      const meta = doc.createElement('meta');
+      meta.setAttribute('charset', 'utf-8');
+      head.appendChild(meta);
+      const titleEl = doc.createElement('title');
+      titleEl.textContent = safeTitle;
+      head.appendChild(titleEl);
+      const style = doc.createElement('style');
+      style.textContent = [
+        '@page { size: A4 portrait; margin: 0; }',
+        'html, body { margin: 0; padding: 0; background: #fff; }',
+        '.sheet { width: 210mm; height: 297mm; margin: 0; padding: 0; page-break-after: always; break-after: page; overflow: hidden; }',
+        '.sheet:last-child { page-break-after: auto; break-after: auto; }',
+        'img { width: 210mm; height: 297mm; display: block; object-fit: fill; }',
+      ].join('\n');
+      head.appendChild(style);
+    }
+
+    const body = doc.body;
+    body.replaceChildren();
+    safeDataUrls.forEach((url, idx) => {
+      const sheet = doc.createElement('div');
+      sheet.className = 'sheet';
+      const img = doc.createElement('img');
+      img.src = url;
+      img.alt = `Page ${idx + 1}`;
+      sheet.appendChild(img);
+      body.appendChild(sheet);
+    });
 
     const triggerPrint = () => {
       try {

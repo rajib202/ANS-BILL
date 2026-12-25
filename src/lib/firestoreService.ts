@@ -16,19 +16,43 @@ import {
 import {
   BillDraft,
   BusinessProfile,
+  DocType,
+  FirmWorkspaceId,
+  PaymentMode,
   PaymentStatus,
+  QuoteStatus,
+  ReceiptDraft,
   SavedBill,
   SavedCustomer,
+  SavedReceipt,
   ServicePreset,
   SignatureAsset,
 } from '../types/billing';
 import { SHARED_WORKSPACE_ID } from './authAllowlist';
-import { computeBillTotals, paginateBillItems, recalculateItems } from './billingMath';
-import { DEFAULT_BUSINESS_PROFILE, normalizeLogoId, normalizeTemplateId } from './defaults';
+import { amountToIndianWords, computeBillTotals, paginateBillItems, recalculateItems, round2 } from './billingMath';
+import {
+  BILL_FY_START_SEQUENCE,
+  getIndianFinancialYearCode,
+  normalizeLogoId,
+  normalizeTemplateId,
+} from './defaults';
+import { buildDefaultProfileForFirm, getFirmConfig } from './firms';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 function clampStr(val: string, maxLen: number): string {
   return String(val ?? '').slice(0, maxLen);
+}
+
+function normalizeEmail(email: string): string {
+  return clampStr(String(email ?? '').trim().toLowerCase(), 120);
+}
+
+function sanitizeDocId(rawId: string, fallbackPrefix: string): string {
+  const cleaned = String(rawId ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 128);
+  return cleaned || `${fallbackPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function clampNum(val: number, min: number, max: number): number {
@@ -43,28 +67,37 @@ function toMillis(ts: unknown): number {
   return Date.now();
 }
 
-function parseProfileData(d: Record<string, unknown>, fallbackOwnerId: string): BusinessProfile {
+function parseProfileData(
+  d: Record<string, unknown>,
+  fallbackOwnerId: string,
+  workspaceId: FirmWorkspaceId
+): BusinessProfile {
+  const firm = getFirmConfig(workspaceId);
+  const base = buildDefaultProfileForFirm(workspaceId);
   return {
     ownerId: typeof d.ownerId === 'string' ? d.ownerId : fallbackOwnerId,
-    templateId: normalizeTemplateId(d.templateId),
-    logoId: normalizeLogoId(d.logoId),
-    businessName: typeof d.businessName === 'string' ? d.businessName : DEFAULT_BUSINESS_PROFILE.businessName,
-    businessLine1: typeof d.businessLine1 === 'string' ? d.businessLine1 : DEFAULT_BUSINESS_PROFILE.businessLine1,
-    businessLine2: typeof d.businessLine2 === 'string' ? d.businessLine2 : DEFAULT_BUSINESS_PROFILE.businessLine2,
-    tagline: typeof d.tagline === 'string' ? d.tagline : DEFAULT_BUSINESS_PROFILE.tagline,
-    proprietor: typeof d.proprietor === 'string' ? d.proprietor : DEFAULT_BUSINESS_PROFILE.proprietor,
-    address: typeof d.address === 'string' ? d.address : DEFAULT_BUSINESS_PROFILE.address,
-    phone: typeof d.phone === 'string' ? d.phone : DEFAULT_BUSINESS_PROFILE.phone,
-    email: typeof d.email === 'string' ? d.email : DEFAULT_BUSINESS_PROFILE.email,
-    bankName: typeof d.bankName === 'string' ? d.bankName : DEFAULT_BUSINESS_PROFILE.bankName,
-    accountNo: typeof d.accountNo === 'string' ? d.accountNo : DEFAULT_BUSINESS_PROFILE.accountNo,
-    ifsc: typeof d.ifsc === 'string' ? d.ifsc : DEFAULT_BUSINESS_PROFILE.ifsc,
+    templateId: normalizeTemplateId(d.templateId, firm.defaultTemplateId),
+    logoId: firm.logoId,
+    businessName: typeof d.businessName === 'string' ? d.businessName : base.businessName,
+    businessLine1: typeof d.businessLine1 === 'string' ? d.businessLine1 : base.businessLine1,
+    businessLine2: typeof d.businessLine2 === 'string' ? d.businessLine2 : base.businessLine2,
+    tagline: typeof d.tagline === 'string' ? d.tagline : base.tagline,
+    proprietor: typeof d.proprietor === 'string' ? d.proprietor : base.proprietor,
+    address: typeof d.address === 'string' ? d.address : base.address,
+    phone: typeof d.phone === 'string' ? d.phone : base.phone,
+    email: typeof d.email === 'string' ? d.email : base.email,
+    bankName: typeof d.bankName === 'string' ? d.bankName : base.bankName,
+    accountNo: typeof d.accountNo === 'string' ? d.accountNo : base.accountNo,
+    ifsc: typeof d.ifsc === 'string' ? d.ifsc : base.ifsc,
     gstin: typeof d.gstin === 'string' ? d.gstin : '',
-    terms: Array.isArray(d.terms) ? d.terms.slice(0, 8).map(String) : [...DEFAULT_BUSINESS_PROFILE.terms],
-    defaultTitle: typeof d.defaultTitle === 'string' ? d.defaultTitle : DEFAULT_BUSINESS_PROFILE.defaultTitle,
-    billPrefix: typeof d.billPrefix === 'string' ? d.billPrefix : DEFAULT_BUSINESS_PROFILE.billPrefix,
-    nextBillNumber: typeof d.nextBillNumber === 'number' ? d.nextBillNumber : 1,
-    padDigits: typeof d.padDigits === 'number' ? d.padDigits : 3,
+    terms: Array.isArray(d.terms) ? d.terms.slice(0, 8).map(String) : [...base.terms],
+    defaultTitle: typeof d.defaultTitle === 'string' ? d.defaultTitle : base.defaultTitle,
+    billPrefix: firm.billPrefix,
+    nextBillNumber:
+      typeof d.nextBillNumber === 'number'
+        ? Math.max(BILL_FY_START_SEQUENCE, Math.floor(d.nextBillNumber))
+        : BILL_FY_START_SEQUENCE,
+    padDigits: 3,
     currencySymbol: typeof d.currencySymbol === 'string' ? d.currencySymbol : '₹',
     defaultGstEnabled: Boolean(d.defaultGstEnabled),
     defaultGstRate: typeof d.defaultGstRate === 'number' ? d.defaultGstRate : 18,
@@ -75,18 +108,20 @@ function parseProfileData(d: Record<string, unknown>, fallbackOwnerId: string): 
     signatureOffsetY: typeof d.signatureOffsetY === 'number' ? d.signatureOffsetY : 0,
     useCustomHeader: Boolean(d.useCustomHeader),
     upiId: typeof d.upiId === 'string' ? d.upiId : '',
-    upiName: typeof d.upiName === 'string' ? d.upiName : DEFAULT_BUSINESS_PROFILE.upiName,
+    upiName: typeof d.upiName === 'string' ? d.upiName : base.upiName,
     defaultShowUpiQr: Boolean(d.defaultShowUpiQr),
     updatedByEmail: typeof d.updatedByEmail === 'string' ? d.updatedByEmail : undefined,
   };
 }
 
 function buildProfilePayload(
+  workspaceId: FirmWorkspaceId,
   ownerId: string,
   actorEmail: string,
   profile: BusinessProfile,
   isNew: boolean
 ) {
+  const firm = getFirmConfig(workspaceId);
   const cleanTerms = (Array.isArray(profile.terms) ? profile.terms : [])
     .map((t) => clampStr(String(t ?? '').trim(), 220))
     .filter((t) => t.length > 0)
@@ -97,15 +132,15 @@ function buildProfilePayload(
   const combinedName = clampStr(
     String(profile.businessName ?? '').trim() ||
       [line1, line2].filter(Boolean).join(' ') ||
-      'ASSAM NET SOLUTIONS',
+      firm.upperName,
     100
   );
 
   const base = {
     ownerId,
-    workspaceId: SHARED_WORKSPACE_ID,
-    templateId: normalizeTemplateId(profile.templateId),
-    logoId: normalizeLogoId(profile.logoId),
+    workspaceId,
+    templateId: normalizeTemplateId(profile.templateId, firm.defaultTemplateId),
+    logoId: normalizeLogoId(firm.logoId, workspaceId),
     businessName: combinedName,
     businessLine1: line1,
     businessLine2: line2,
@@ -120,9 +155,9 @@ function buildProfilePayload(
     gstin: clampStr(String(profile.gstin ?? '').toUpperCase(), 30),
     terms: cleanTerms,
     defaultTitle: clampStr(String(profile.defaultTitle ?? '').trim() || 'BILL / CASH MEMO', 40),
-    billPrefix: clampStr(profile.billPrefix, 20),
-    nextBillNumber: Math.floor(clampNum(profile.nextBillNumber, 1, 99999999)),
-    padDigits: Math.floor(clampNum(profile.padDigits, 1, 8)),
+    billPrefix: firm.billPrefix,
+    nextBillNumber: Math.floor(clampNum(profile.nextBillNumber, BILL_FY_START_SEQUENCE, 99999999)),
+    padDigits: 3,
     currencySymbol: clampStr(String(profile.currencySymbol ?? '').trim() || '₹', 5),
     defaultGstEnabled: Boolean(profile.defaultGstEnabled),
     defaultGstRate: clampNum(profile.defaultGstRate, 0, 100),
@@ -135,7 +170,7 @@ function buildProfilePayload(
     upiId: clampStr(String(profile.upiId ?? '').trim(), 100),
     upiName: clampStr(String(profile.upiName ?? '').trim(), 100),
     defaultShowUpiQr: Boolean(profile.defaultShowUpiQr),
-    updatedByEmail: clampStr(actorEmail, 120),
+    updatedByEmail: normalizeEmail(actorEmail),
     updatedAt: serverTimestamp(),
   };
 
@@ -143,111 +178,151 @@ function buildProfilePayload(
 }
 
 /**
- * Loads shared workspace data without composite-index-requiring orderBy queries.
+ * Loads firm-scoped workspace data without composite-index-requiring orderBy queries.
  * Sorts results client-side by createdAtMs descending.
  */
 export async function loadSharedWorkspace(
   uid: string,
-  userEmail: string
+  userEmail: string,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<{
   profile: BusinessProfile;
   signature: SignatureAsset | null;
   bills: SavedBill[];
+  receipts: SavedReceipt[];
   customers: SavedCustomer[];
   presets: ServicePreset[];
+  warnings: string[];
 }> {
-  const wsProfileRef = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'settings', 'profile');
-  const wsSigRef = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'assets', 'signature');
-  const wsBillsPath = `workspaces/${SHARED_WORKSPACE_ID}/bills`;
+  const firm = getFirmConfig(workspaceId);
+  const normalizedEmail = normalizeEmail(userEmail);
+  const wsProfileRef = doc(db, 'workspaces', workspaceId, 'settings', 'profile');
+  const wsSigRef = doc(db, 'workspaces', workspaceId, 'assets', 'signature');
+  const wsBillsPath = `workspaces/${workspaceId}/bills`;
+  const warnings: string[] = [];
 
   try {
-    const [wsProfileSnap, wsSigSnap, wsBillsSnap, wsCustomersSnap, wsPresetsSnap] = await Promise.all([
+    const [wsProfileSnap, wsSigSnap, wsBillsSnap, wsReceiptsRes, wsCustomersRes, wsPresetsRes] = await Promise.all([
       getDoc(wsProfileRef),
       getDoc(wsSigRef),
       getDocs(
         query(
-          collection(db, 'workspaces', SHARED_WORKSPACE_ID, 'bills'),
-          where('workspaceId', '==', SHARED_WORKSPACE_ID),
-          limit(200)
+          collection(db, 'workspaces', workspaceId, 'bills'),
+          where('workspaceId', '==', workspaceId),
+          limit(500)
         )
       ),
       getDocs(
         query(
-          collection(db, 'workspaces', SHARED_WORKSPACE_ID, 'customers'),
-          where('workspaceId', '==', SHARED_WORKSPACE_ID),
-          limit(200)
+          collection(db, 'workspaces', workspaceId, 'receipts'),
+          where('workspaceId', '==', workspaceId),
+          limit(500)
         )
-      ).catch(() => null),
+      )
+        .then((snap) => ({ ok: true as const, snap }))
+        .catch((err) => {
+          console.error('Failed to load payment receipts:', err);
+          warnings.push('Could not load payment receipts history (check Firestore rules).');
+          return { ok: false as const, snap: null };
+        }),
       getDocs(
         query(
-          collection(db, 'workspaces', SHARED_WORKSPACE_ID, 'presets'),
-          where('workspaceId', '==', SHARED_WORKSPACE_ID),
-          limit(100)
+          collection(db, 'workspaces', workspaceId, 'customers'),
+          where('workspaceId', '==', workspaceId),
+          limit(300)
         )
-      ).catch(() => null),
+      )
+        .then((snap) => ({ ok: true as const, snap }))
+        .catch((err) => {
+          console.error('Failed to load customers directory:', err);
+          warnings.push('Could not load saved customers directory (check Firestore rules).');
+          return { ok: false as const, snap: null };
+        }),
+      getDocs(
+        query(
+          collection(db, 'workspaces', workspaceId, 'presets'),
+          where('workspaceId', '==', workspaceId),
+          limit(150)
+        )
+      )
+        .then((snap) => ({ ok: true as const, snap }))
+        .catch((err) => {
+          console.error('Failed to load service presets:', err);
+          warnings.push('Could not load service item presets (check Firestore rules).');
+          return { ok: false as const, snap: null };
+        }),
     ]);
 
     let profile: BusinessProfile;
     let signature: SignatureAsset | null = null;
     let bills: SavedBill[] = wsBillsSnap.docs
-      .map((docSnap) => mapBillDoc(docSnap.id, docSnap.data(), uid, userEmail))
+      .map((docSnap) => mapBillDoc(docSnap.id, docSnap.data(), uid, normalizedEmail, firm.defaultTemplateId))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
-    const customers: SavedCustomer[] = (wsCustomersSnap?.docs || [])
+    const receipts: SavedReceipt[] = (wsReceiptsRes.snap?.docs || [])
+      .map((docSnap) => mapReceiptDoc(docSnap.id, docSnap.data(), uid, normalizedEmail, firm.defaultTemplateId))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const customers: SavedCustomer[] = (wsCustomersRes.snap?.docs || [])
       .map((docSnap) => mapCustomerDoc(docSnap.id, docSnap.data(), uid))
       .sort((a, b) => a.name.localeCompare(b.name));
-    const presets: ServicePreset[] = (wsPresetsSnap?.docs || [])
+    const presets: ServicePreset[] = (wsPresetsRes.snap?.docs || [])
       .map((docSnap) => mapPresetDoc(docSnap.id, docSnap.data(), uid))
       .sort((a, b) => a.description.localeCompare(b.description));
 
     if (wsProfileSnap.exists()) {
-      profile = parseProfileData(wsProfileSnap.data(), uid);
+      profile = parseProfileData(wsProfileSnap.data(), uid, workspaceId);
     } else {
-      profile = { ...DEFAULT_BUSINESS_PROFILE, ownerId: uid };
-      try {
-        const legacyProfileSnap = await getDoc(doc(db, 'users', uid, 'settings', 'profile'));
-        if (legacyProfileSnap.exists()) {
-          profile = parseProfileData(legacyProfileSnap.data(), uid);
-          await setDoc(wsProfileRef, buildProfilePayload(uid, userEmail, profile, true));
+      profile = { ...buildDefaultProfileForFirm(workspaceId), ownerId: uid };
+      // One-time legacy migration runs ONLY for Assam Net Solutions (primary)
+      if (workspaceId === 'primary') {
+        try {
+          const legacyProfileSnap = await getDoc(doc(db, 'users', uid, 'settings', 'profile'));
+          if (legacyProfileSnap.exists()) {
+            profile = parseProfileData(legacyProfileSnap.data(), uid, workspaceId);
+            await setDoc(wsProfileRef, buildProfilePayload(workspaceId, uid, userEmail, profile, true));
+          }
+        } catch {
+          // Ignore when no legacy profile exists
         }
-      } catch {
-        // Ignore when no legacy profile exists
       }
     }
 
+    const safeImageDataUrlRe = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
     if (wsSigSnap.exists()) {
       const sd = wsSigSnap.data();
-      if (typeof sd.dataUrl === 'string') {
+      if (typeof sd.dataUrl === 'string' && safeImageDataUrlRe.test(sd.dataUrl)) {
         signature = {
           ownerId: typeof sd.ownerId === 'string' ? sd.ownerId : uid,
           dataUrl: sd.dataUrl,
           fileName: typeof sd.fileName === 'string' ? sd.fileName : 'signature.png',
         };
       }
-    } else {
+    } else if (workspaceId === 'primary') {
       try {
         const legacySigSnap = await getDoc(doc(db, 'users', uid, 'assets', 'signature'));
         if (legacySigSnap.exists() && typeof legacySigSnap.data().dataUrl === 'string') {
           const ld = legacySigSnap.data();
-          signature = {
-            ownerId: uid,
-            dataUrl: ld.dataUrl,
-            fileName: typeof ld.fileName === 'string' ? ld.fileName : 'signature.png',
-          };
-          await setDoc(wsSigRef, {
-            ownerId: uid,
-            workspaceId: SHARED_WORKSPACE_ID,
-            dataUrl: signature.dataUrl,
-            fileName: clampStr(signature.fileName, 120),
-            updatedByEmail: clampStr(userEmail, 120),
-            updatedAt: serverTimestamp(),
-          });
+          if (safeImageDataUrlRe.test(ld.dataUrl)) {
+            signature = {
+              ownerId: uid,
+              dataUrl: ld.dataUrl,
+              fileName: typeof ld.fileName === 'string' ? ld.fileName : 'signature.png',
+            };
+            await setDoc(wsSigRef, {
+              ownerId: uid,
+              workspaceId,
+              dataUrl: signature.dataUrl,
+              fileName: clampStr(signature.fileName, 120),
+              updatedByEmail: normalizedEmail,
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
       } catch {
         // Ignore when no legacy signature exists
       }
     }
 
-    if (bills.length === 0) {
+    if (workspaceId === 'primary' && bills.length === 0) {
       try {
         const legacyBillsSnap = await getDocs(
           query(
@@ -260,12 +335,12 @@ export async function loadSharedWorkspace(
           const batch = writeBatch(db);
           const migrated: SavedBill[] = [];
           for (const snap of legacyBillsSnap.docs) {
-            const mapped = mapBillDoc(snap.id, snap.data(), uid, userEmail);
+            const mapped = mapBillDoc(snap.id, snap.data(), uid, userEmail, firm.defaultTemplateId);
             migrated.push(mapped);
-            const targetRef = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'bills', snap.id);
+            const targetRef = doc(db, 'workspaces', workspaceId, 'bills', snap.id);
             batch.set(targetRef, {
               ownerId: uid,
-              workspaceId: SHARED_WORKSPACE_ID,
+              workspaceId,
               templateId: mapped.templateId,
               billNumber: mapped.billNumber,
               billDate: mapped.billDate,
@@ -290,8 +365,8 @@ export async function loadSharedWorkspace(
               showSignature: mapped.showSignature,
               pageCount: mapped.pageCount,
               notes: mapped.notes,
-              createdByEmail: clampStr(userEmail, 120),
-              updatedByEmail: clampStr(userEmail, 120),
+              createdByEmail: normalizedEmail,
+              updatedByEmail: normalizedEmail,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
@@ -304,7 +379,7 @@ export async function loadSharedWorkspace(
       }
     }
 
-    return { profile, signature, bills, customers, presets };
+    return { profile, signature, bills, receipts, customers, presets, warnings };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, wsBillsPath);
   }
@@ -313,6 +388,15 @@ export async function loadSharedWorkspace(
 function normalizePaymentStatus(val: unknown): PaymentStatus {
   if (val === 'paid' || val === 'partial' || val === 'unpaid') return val;
   return 'unpaid';
+}
+
+function normalizeDocType(val: unknown): DocType {
+  return val === 'quote' ? 'quote' : 'bill';
+}
+
+function normalizeQuoteStatus(val: unknown): QuoteStatus {
+  if (val === 'sent' || val === 'accepted') return val;
+  return 'draft';
 }
 
 function mapCustomerDoc(
@@ -353,7 +437,8 @@ function mapBillDoc(
   id: string,
   d: Record<string, unknown>,
   fallbackUid: string,
-  fallbackEmail: string
+  fallbackEmail: string,
+  defaultTemplateId: BusinessProfile['templateId']
 ): SavedBill {
   const grandTotal = Number(d.grandTotal ?? 0);
   const paymentStatus = normalizePaymentStatus(d.paymentStatus);
@@ -361,10 +446,14 @@ function mapBillDoc(
   return {
     id,
     ownerId: typeof d.ownerId === 'string' ? d.ownerId : fallbackUid,
-    templateId: normalizeTemplateId(d.templateId),
+    templateId: normalizeTemplateId(d.templateId, defaultTemplateId),
     billNumber: String(d.billNumber ?? ''),
     billDate: String(d.billDate ?? ''),
     docTitle: String(d.docTitle ?? 'BILL / CASH MEMO'),
+    docType: normalizeDocType(d.docType),
+    validUntil: String(d.validUntil ?? ''),
+    quoteStatus: normalizeQuoteStatus(d.quoteStatus),
+    showHsn: Boolean(d.showHsn),
     customerName: String(d.customerName ?? ''),
     customerPhone: String(d.customerPhone ?? ''),
     customerGstin: String(d.customerGstin ?? ''),
@@ -399,18 +488,19 @@ function mapBillDoc(
 export async function saveBusinessProfile(
   uid: string,
   actorEmail: string,
-  profile: BusinessProfile
+  profile: BusinessProfile,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<void> {
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/settings/profile`;
-  const ref = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'settings', 'profile');
+  const path = `workspaces/${workspaceId}/settings/profile`;
+  const ref = doc(db, 'workspaces', workspaceId, 'settings', 'profile');
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
-        tx.set(ref, buildProfilePayload(uid, actorEmail, profile, true));
+        tx.set(ref, buildProfilePayload(workspaceId, uid, actorEmail, profile, true));
       } else {
         const existingOwner = String(snap.data().ownerId || uid);
-        tx.update(ref, buildProfilePayload(existingOwner, actorEmail, profile, false));
+        tx.update(ref, buildProfilePayload(workspaceId, existingOwner, actorEmail, profile, false));
       }
     });
   } catch (error) {
@@ -422,28 +512,38 @@ export async function saveSignatureAsset(
   uid: string,
   actorEmail: string,
   dataUrl: string,
-  fileName: string
+  fileName: string,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<void> {
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/assets/signature`;
-  const ref = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'assets', 'signature');
+  const path = `workspaces/${workspaceId}/assets/signature`;
+  const ref = doc(db, 'workspaces', workspaceId, 'assets', 'signature');
+  const trimmedUrl = String(dataUrl ?? '').trim();
+  if (
+    !trimmedUrl ||
+    trimmedUrl.length > 95000 ||
+    !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmedUrl)
+  ) {
+    throw new Error('Signature image is invalid or exceeds the 95 KB database limit.');
+  }
+  const normalizedEmail = normalizeEmail(actorEmail);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       const safeFileName = clampStr(fileName || 'signature.png', 120);
       if (!snap.exists()) {
         tx.set(ref, {
-          ownerId: uid,
-          workspaceId: SHARED_WORKSPACE_ID,
-          dataUrl,
+          ownerId: sanitizeDocId(uid, 'user'),
+          workspaceId,
+          dataUrl: trimmedUrl,
           fileName: safeFileName,
-          updatedByEmail: clampStr(actorEmail, 120),
+          updatedByEmail: normalizedEmail,
           updatedAt: serverTimestamp(),
         });
       } else {
         tx.update(ref, {
-          dataUrl,
+          dataUrl: trimmedUrl,
           fileName: safeFileName,
-          updatedByEmail: clampStr(actorEmail, 120),
+          updatedByEmail: normalizedEmail,
           updatedAt: serverTimestamp(),
         });
       }
@@ -453,10 +553,12 @@ export async function saveSignatureAsset(
   }
 }
 
-export async function deleteSignatureAsset(): Promise<void> {
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/assets/signature`;
+export async function deleteSignatureAsset(
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/assets/signature`;
   try {
-    await deleteDoc(doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'assets', 'signature'));
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'assets', 'signature'));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -466,42 +568,66 @@ export async function saveSharedBill(
   uid: string,
   actorEmail: string,
   draft: BillDraft,
-  currentProfile: BusinessProfile
+  currentProfile: BusinessProfile,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<{ billId: string; nextBillNumber: number; savedBill: SavedBill }> {
+  const firm = getFirmConfig(workspaceId);
   const isNew = !draft.id;
-  const billId = draft.id || `bill_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const billPath = `workspaces/${SHARED_WORKSPACE_ID}/bills/${billId}`;
-  const billRef = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'bills', billId);
-  const profileRef = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'settings', 'profile');
+  const normalizedEmail = normalizeEmail(actorEmail);
+  const safeUid = sanitizeDocId(uid, 'user');
+  const billId = sanitizeDocId(draft.id || '', 'bill');
+  const billPath = `workspaces/${workspaceId}/bills/${billId}`;
+  const billRef = doc(db, 'workspaces', workspaceId, 'bills', billId);
+  const profileRef = doc(db, 'workspaces', workspaceId, 'settings', 'profile');
 
   const normalizedItems = recalculateItems(draft.items)
     .slice(0, 100)
     .map((it, idx) => ({
       id: clampStr(String(it.id || `row_${idx}`).replace(/[^a-zA-Z0-9_\-]/g, '_'), 64) || `row_${idx}`,
       description: clampStr(it.description, 300),
+      hsnCode: clampStr(String(it.hsnCode ?? '').trim().toUpperCase(), 20),
       qty: clampStr(String(it.qty ?? ''), 20),
       rate: clampStr(String(it.rate ?? ''), 20),
       amount: clampNum(it.amount, 0, 1000000000),
     }));
 
+  const docType: DocType = normalizeDocType(draft.docType);
+  const quoteStatus: QuoteStatus = normalizeQuoteStatus(draft.quoteStatus);
+  const showHsn = Boolean(draft.showHsn);
+  const validUntil = clampStr(String(draft.validUntil ?? '').trim(), 20);
+
   const totals = computeBillTotals({ ...draft, items: normalizedItems });
   const hasSummaryExtras = draft.discountEnabled || draft.gstEnabled;
   const pageCount = Math.min(20, Math.max(1, paginateBillItems(normalizedItems, hasSummaryExtras).length));
-  const templateId = normalizeTemplateId(draft.templateId ?? currentProfile.templateId);
+  const templateId = normalizeTemplateId(draft.templateId ?? currentProfile.templateId, firm.defaultTemplateId);
 
   const paymentStatus = normalizePaymentStatus(draft.paymentStatus);
   const normalizedPaidAmount =
-    paymentStatus === 'paid'
-      ? clampNum(totals.grandTotal, 0, 1000000000)
-      : paymentStatus === 'unpaid'
-        ? 0
-        : clampNum(draft.paidAmount, 0, 1000000000);
+    docType === 'quote'
+      ? 0
+      : paymentStatus === 'paid'
+        ? clampNum(totals.grandTotal, 0, 1000000000)
+        : paymentStatus === 'unpaid'
+          ? 0
+          : clampNum(draft.paidAmount, 0, 1000000000);
 
+  const draftBillNumber = clampStr(
+    String(draft.billNumber ?? '').trim() ||
+      `${firm.billPrefix}${docType === 'quote' ? 'Q' : ''}${getIndianFinancialYearCode(draft.billDate)}${BILL_FY_START_SEQUENCE}`,
+    40
+  );
   const mutableFields = {
     templateId,
-    billNumber: clampStr(String(draft.billNumber ?? '').trim() || 'ANS-001', 40),
+    billNumber: draftBillNumber,
     billDate: clampStr(String(draft.billDate ?? '').trim() || new Date().toISOString().slice(0, 10), 20),
-    docTitle: clampStr(String(draft.docTitle ?? '').trim() || 'BILL / CASH MEMO', 40),
+    docTitle: clampStr(
+      String(draft.docTitle ?? '').trim() || (docType === 'quote' ? 'QUOTATION' : 'BILL / CASH MEMO'),
+      40
+    ),
+    docType,
+    validUntil: docType === 'quote' ? validUntil : '',
+    quoteStatus: docType === 'quote' ? quoteStatus : 'draft',
+    showHsn,
     customerName: clampStr(draft.customerName, 300),
     customerPhone: clampStr(String(draft.customerPhone ?? '').trim(), 30),
     customerGstin: clampStr(String(draft.customerGstin ?? '').toUpperCase(), 30),
@@ -526,45 +652,104 @@ export async function saveSharedBill(
     paidAmount: normalizedPaidAmount,
     pageCount,
     notes: clampStr(draft.notes, 300),
-    updatedByEmail: clampStr(actorEmail, 120),
+    updatedByEmail: normalizedEmail,
     updatedAt: serverTimestamp(),
   };
 
-  let resultingNextSeq = currentProfile.nextBillNumber;
-  let storedOwnerId = uid;
-  let storedCreatorEmail = actorEmail;
+  let resultingNextSeq = Math.max(BILL_FY_START_SEQUENCE, currentProfile.nextBillNumber || BILL_FY_START_SEQUENCE);
+  let storedOwnerId = safeUid;
+  let storedCreatorEmail = normalizedEmail;
+  const currentFyCode = getIndianFinancialYearCode();
+  const savedBillFyMatch =
+    docType === 'bill'
+      ? draftBillNumber.match(new RegExp(`^${firm.billPrefix}${currentFyCode}(\\d+)$`, 'i'))
+      : null;
+  const savedCurrentFySeq = savedBillFyMatch ? parseInt(savedBillFyMatch[1], 10) : null;
 
   try {
     await runTransaction(db, async (tx) => {
       if (isNew) {
-        const profileSnap = await tx.get(profileRef);
+        const profileSnap = docType === 'bill' ? await tx.get(profileRef) : null;
         tx.set(billRef, {
-          ownerId: uid,
-          workspaceId: SHARED_WORKSPACE_ID,
-          createdByEmail: clampStr(actorEmail, 120),
+          ownerId: safeUid,
+          workspaceId,
+          createdByEmail: normalizedEmail,
           createdAt: serverTimestamp(),
           ...mutableFields,
         });
 
-        if (profileSnap.exists()) {
-          const existingSeq = Number(profileSnap.data().nextBillNumber ?? 1);
-          resultingNextSeq = Math.min(99999999, Math.max(1, Math.floor(existingSeq) + 1));
-          tx.update(profileRef, {
-            nextBillNumber: resultingNextSeq,
-            updatedByEmail: clampStr(actorEmail, 120),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          resultingNextSeq = Math.min(
-            99999999,
-            Math.max(1, Math.floor(currentProfile.nextBillNumber || 1) + 1)
-          );
+        if (docType === 'bill' && profileSnap && profileSnap.exists()) {
+          const existingProfile = profileSnap.data();
+          const existingSeq = Number(existingProfile.nextBillNumber ?? BILL_FY_START_SEQUENCE);
+          const baselineSeq = Math.max(BILL_FY_START_SEQUENCE, Math.floor(existingSeq));
+          resultingNextSeq =
+            savedCurrentFySeq !== null && Number.isFinite(savedCurrentFySeq)
+              ? Math.min(99999999, Math.max(baselineSeq, savedCurrentFySeq + 1))
+              : baselineSeq;
+          const hasAllRequiredProfileFields =
+            typeof existingProfile.ownerId === 'string' &&
+            existingProfile.workspaceId === workspaceId &&
+            typeof existingProfile.templateId === 'string' &&
+            typeof existingProfile.businessName === 'string' &&
+            typeof existingProfile.businessLine1 === 'string' &&
+            typeof existingProfile.businessLine2 === 'string' &&
+            typeof existingProfile.defaultTitle === 'string' &&
+            typeof existingProfile.signatureWidth === 'number' &&
+            typeof existingProfile.signatureOffsetY === 'number' &&
+            typeof existingProfile.useCustomHeader === 'boolean' &&
+            existingProfile.createdAt instanceof Timestamp;
+
+          if (
+            hasAllRequiredProfileFields &&
+            existingProfile.logoId === firm.logoId &&
+            existingProfile.billPrefix === firm.billPrefix
+          ) {
+            tx.update(profileRef, {
+              nextBillNumber: resultingNextSeq,
+              updatedByEmail: normalizedEmail,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            const existingOwner = sanitizeDocId(
+              String(existingProfile.ownerId || safeUid),
+              'user'
+            );
+            const healed = parseProfileData(existingProfile, existingOwner, workspaceId);
+            tx.update(
+              profileRef,
+              buildProfilePayload(
+                workspaceId,
+                existingOwner,
+                normalizedEmail,
+                {
+                  ...healed,
+                  logoId: firm.logoId,
+                  billPrefix: firm.billPrefix,
+                  padDigits: 3,
+                  nextBillNumber: resultingNextSeq,
+                },
+                false
+              )
+            );
+          }
+        } else if (docType === 'bill') {
+          resultingNextSeq =
+            savedCurrentFySeq !== null && Number.isFinite(savedCurrentFySeq)
+              ? Math.min(99999999, Math.max(BILL_FY_START_SEQUENCE, savedCurrentFySeq + 1))
+              : BILL_FY_START_SEQUENCE;
           tx.set(
             profileRef,
             buildProfilePayload(
-              uid,
-              actorEmail,
-              { ...currentProfile, nextBillNumber: resultingNextSeq },
+              workspaceId,
+              safeUid,
+              normalizedEmail,
+              {
+                ...currentProfile,
+                logoId: firm.logoId,
+                billPrefix: firm.billPrefix,
+                padDigits: 3,
+                nextBillNumber: resultingNextSeq,
+              },
               true
             )
           );
@@ -573,16 +758,16 @@ export async function saveSharedBill(
         const existingSnap = await tx.get(billRef);
         if (!existingSnap.exists()) {
           tx.set(billRef, {
-            ownerId: uid,
-            workspaceId: SHARED_WORKSPACE_ID,
-            createdByEmail: clampStr(actorEmail, 120),
+            ownerId: safeUid,
+            workspaceId,
+            createdByEmail: normalizedEmail,
             createdAt: serverTimestamp(),
             ...mutableFields,
           });
         } else {
           const ed = existingSnap.data();
-          storedOwnerId = String(ed.ownerId || uid);
-          storedCreatorEmail = String(ed.createdByEmail || actorEmail);
+          storedOwnerId = String(ed.ownerId || safeUid);
+          storedCreatorEmail = String(ed.createdByEmail || normalizedEmail);
           tx.update(billRef, mutableFields);
         }
       }
@@ -602,6 +787,10 @@ export async function saveSharedBill(
       billNumber: mutableFields.billNumber,
       billDate: mutableFields.billDate,
       docTitle: mutableFields.docTitle,
+      docType: mutableFields.docType,
+      validUntil: mutableFields.validUntil,
+      quoteStatus: mutableFields.quoteStatus,
+      showHsn: mutableFields.showHsn,
       customerName: mutableFields.customerName,
       customerPhone: mutableFields.customerPhone,
       customerGstin: mutableFields.customerGstin,
@@ -638,10 +827,11 @@ export async function updateBillPaymentStatus(
   billId: string,
   actorEmail: string,
   paymentStatus: PaymentStatus,
-  paidAmount: number
+  paidAmount: number,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<void> {
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/bills/${billId}`;
-  const ref = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'bills', billId);
+  const path = `workspaces/${workspaceId}/bills/${billId}`;
+  const ref = doc(db, 'workspaces', workspaceId, 'bills', billId);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
@@ -651,7 +841,7 @@ export async function updateBillPaymentStatus(
       tx.update(ref, {
         paymentStatus,
         paidAmount: clampNum(paidAmount, 0, 1000000000),
-        updatedByEmail: clampStr(actorEmail, 120),
+        updatedByEmail: normalizeEmail(actorEmail),
         updatedAt: serverTimestamp(),
       });
     });
@@ -660,10 +850,38 @@ export async function updateBillPaymentStatus(
   }
 }
 
-export async function deleteSharedBill(billId: string): Promise<void> {
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/bills/${billId}`;
+export async function updateQuoteStatus(
+  billId: string,
+  actorEmail: string,
+  quoteStatus: QuoteStatus,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/bills/${billId}`;
+  const ref = doc(db, 'workspaces', workspaceId, 'bills', billId);
   try {
-    await deleteDoc(doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'bills', billId));
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        throw new Error('Quote not found.');
+      }
+      tx.update(ref, {
+        quoteStatus,
+        updatedByEmail: normalizeEmail(actorEmail),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSharedBill(
+  billId: string,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/bills/${billId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'bills', billId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -672,13 +890,15 @@ export async function deleteSharedBill(billId: string): Promise<void> {
 export async function saveWorkspaceCustomer(
   uid: string,
   actorEmail: string,
-  customer: { id?: string; name: string; phone: string; gstin: string }
+  customer: { id?: string; name: string; phone: string; gstin: string },
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<SavedCustomer> {
   const isNew = !customer.id;
-  const customerId =
-    customer.id || `cust_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/customers/${customerId}`;
-  const ref = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'customers', customerId);
+  const normalizedEmail = normalizeEmail(actorEmail);
+  const safeUid = sanitizeDocId(uid, 'user');
+  const customerId = sanitizeDocId(customer.id || '', 'cust');
+  const path = `workspaces/${workspaceId}/customers/${customerId}`;
+  const ref = doc(db, 'workspaces', workspaceId, 'customers', customerId);
   const cleanName = clampStr(customer.name.trim(), 300);
   const cleanPhone = clampStr(customer.phone.trim(), 30);
   const cleanGstin = clampStr(customer.gstin.trim().toUpperCase(), 30);
@@ -686,28 +906,28 @@ export async function saveWorkspaceCustomer(
     throw new Error('Customer name is required.');
   }
 
-  let storedOwner = uid;
+  let storedOwner = safeUid;
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         tx.set(ref, {
-          ownerId: uid,
-          workspaceId: SHARED_WORKSPACE_ID,
+          ownerId: safeUid,
+          workspaceId,
           name: cleanName,
           phone: cleanPhone,
           gstin: cleanGstin,
-          updatedByEmail: clampStr(actorEmail, 120),
+          updatedByEmail: normalizedEmail,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
-        storedOwner = String(snap.data().ownerId || uid);
+        storedOwner = String(snap.data().ownerId || safeUid);
         tx.update(ref, {
           name: cleanName,
           phone: cleanPhone,
           gstin: cleanGstin,
-          updatedByEmail: clampStr(actorEmail, 120),
+          updatedByEmail: normalizedEmail,
           updatedAt: serverTimestamp(),
         });
       }
@@ -729,10 +949,13 @@ export async function saveWorkspaceCustomer(
   };
 }
 
-export async function deleteWorkspaceCustomer(customerId: string): Promise<void> {
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/customers/${customerId}`;
+export async function deleteWorkspaceCustomer(
+  customerId: string,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/customers/${customerId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'customers', customerId));
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'customers', customerId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -741,13 +964,15 @@ export async function deleteWorkspaceCustomer(customerId: string): Promise<void>
 export async function saveWorkspacePreset(
   uid: string,
   actorEmail: string,
-  preset: { id?: string; description: string; defaultQty: string; defaultRate: string }
+  preset: { id?: string; description: string; defaultQty: string; defaultRate: string },
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<ServicePreset> {
   const isNew = !preset.id;
-  const presetId =
-    preset.id || `preset_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/presets/${presetId}`;
-  const ref = doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'presets', presetId);
+  const normalizedEmail = normalizeEmail(actorEmail);
+  const safeUid = sanitizeDocId(uid, 'user');
+  const presetId = sanitizeDocId(preset.id || '', 'preset');
+  const path = `workspaces/${workspaceId}/presets/${presetId}`;
+  const ref = doc(db, 'workspaces', workspaceId, 'presets', presetId);
   const cleanDescription = clampStr(preset.description.trim(), 300);
   const cleanQty = clampStr(preset.defaultQty.trim(), 20);
   const cleanRate = clampStr(preset.defaultRate.trim(), 20);
@@ -755,28 +980,28 @@ export async function saveWorkspacePreset(
     throw new Error('Preset description is required.');
   }
 
-  let storedOwner = uid;
+  let storedOwner = safeUid;
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         tx.set(ref, {
-          ownerId: uid,
-          workspaceId: SHARED_WORKSPACE_ID,
+          ownerId: safeUid,
+          workspaceId,
           description: cleanDescription,
           defaultQty: cleanQty,
           defaultRate: cleanRate,
-          updatedByEmail: clampStr(actorEmail, 120),
+          updatedByEmail: normalizedEmail,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
-        storedOwner = String(snap.data().ownerId || uid);
+        storedOwner = String(snap.data().ownerId || safeUid);
         tx.update(ref, {
           description: cleanDescription,
           defaultQty: cleanQty,
           defaultRate: cleanRate,
-          updatedByEmail: clampStr(actorEmail, 120),
+          updatedByEmail: normalizedEmail,
           updatedAt: serverTimestamp(),
         });
       }
@@ -798,11 +1023,450 @@ export async function saveWorkspacePreset(
   };
 }
 
-export async function deleteWorkspacePreset(presetId: string): Promise<void> {
-  const path = `workspaces/${SHARED_WORKSPACE_ID}/presets/${presetId}`;
+export async function deleteWorkspacePreset(
+  presetId: string,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/presets/${presetId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', SHARED_WORKSPACE_ID, 'presets', presetId));
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'presets', presetId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+function normalizePaymentMode(val: unknown): PaymentMode {
+  if (
+    val === 'cash' ||
+    val === 'upi' ||
+    val === 'bank_transfer' ||
+    val === 'cheque' ||
+    val === 'card'
+  ) {
+    return val;
+  }
+  return 'cash';
+}
+
+function mapReceiptDoc(
+  id: string,
+  d: Record<string, unknown>,
+  fallbackUid: string,
+  fallbackEmail: string,
+  defaultTemplateId: BusinessProfile['templateId']
+): SavedReceipt {
+  return {
+    id,
+    ownerId: typeof d.ownerId === 'string' ? d.ownerId : fallbackUid,
+    workspaceId: typeof d.workspaceId === 'string' ? (d.workspaceId as FirmWorkspaceId) : 'primary',
+    templateId: normalizeTemplateId(d.templateId, defaultTemplateId),
+    receiptNumber: String(d.receiptNumber ?? ''),
+    receiptDate: String(d.receiptDate ?? ''),
+    currencySymbol: String(d.currencySymbol ?? '₹'),
+    receivedFrom: String(d.receivedFrom ?? ''),
+    customerPhone: String(d.customerPhone ?? ''),
+    customerGstin: String(d.customerGstin ?? ''),
+    amountReceived: clampNum(Number(d.amountReceived ?? 0), 0, 1000000000),
+    amountInWords: String(d.amountInWords ?? ''),
+    paymentMode: normalizePaymentMode(d.paymentMode),
+    referenceNo: String(d.referenceNo ?? ''),
+    instrumentDate: String(d.instrumentDate ?? ''),
+    paymentFor: String(d.paymentFor ?? ''),
+    notes: String(d.notes ?? ''),
+    linkedBillId: String(d.linkedBillId ?? ''),
+    linkedBillNumber: String(d.linkedBillNumber ?? ''),
+    linkedBillTotal: clampNum(Number(d.linkedBillTotal ?? 0), 0, 1000000000),
+    balanceAfterPayment: clampNum(Number(d.balanceAfterPayment ?? 0), 0, 1000000000),
+    showStamp: d.showStamp !== false,
+    createdByEmail: typeof d.createdByEmail === 'string' ? d.createdByEmail : fallbackEmail,
+    updatedByEmail: typeof d.updatedByEmail === 'string' ? d.updatedByEmail : fallbackEmail,
+    createdAtMs: toMillis(d.createdAt),
+    updatedAtMs: toMillis(d.updatedAt),
+  };
+}
+
+export async function saveWorkspaceReceipt(
+  uid: string,
+  actorEmail: string,
+  draft: ReceiptDraft,
+  profile: BusinessProfile,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID,
+  syncLinkedBill = false
+): Promise<{
+  savedReceipt: SavedReceipt;
+  updatedBillPayment?: { billId: string; paymentStatus: PaymentStatus; paidAmount: number };
+  updatedBillPayments: { billId: string; paymentStatus: PaymentStatus; paidAmount: number }[];
+}> {
+  const firm = getFirmConfig(workspaceId);
+  const safeUid = sanitizeDocId(uid, 'user');
+  const normalizedEmail = normalizeEmail(actorEmail);
+  const isNew = !draft.id;
+  const receiptId = sanitizeDocId(draft.id || '', 'rcpt');
+  const receiptPath = `workspaces/${workspaceId}/receipts/${receiptId}`;
+  const receiptRef = doc(db, 'workspaces', workspaceId, 'receipts', receiptId);
+
+  const amountReceived = round2(clampNum(draft.amountReceived, 0, 1000000000));
+  if (amountReceived <= 0) {
+    throw new Error('Receipt amount must be greater than 0.');
+  }
+  const cleanReceivedFrom = clampStr(draft.receivedFrom.trim(), 300);
+  if (!cleanReceivedFrom) {
+    throw new Error('Customer / payer name is required.');
+  }
+  const cleanReceiptNumber = clampStr(draft.receiptNumber.trim(), 40);
+  if (!cleanReceiptNumber) {
+    throw new Error('Receipt number is required.');
+  }
+
+  const linkedBillId = draft.linkedBillId ? sanitizeDocId(draft.linkedBillId, 'bill') : '';
+  const linkedBillTotal = round2(clampNum(draft.linkedBillTotal || 0, 0, 1000000000));
+  const computedBalance =
+    linkedBillTotal > 0 ? round2(Math.max(0, clampNum(draft.balanceAfterPayment, 0, 1000000000))) : 0;
+
+  const templateId = normalizeTemplateId(draft.templateId, profile.templateId || firm.defaultTemplateId);
+  const amountInWords = clampStr(amountToIndianWords(amountReceived), 300);
+
+  const mutableFields = {
+    templateId,
+    receiptNumber: cleanReceiptNumber,
+    receiptDate: clampStr(draft.receiptDate.trim() || new Date().toISOString().slice(0, 10), 20),
+    currencySymbol: clampStr(String(draft.currencySymbol || profile.currencySymbol || '₹').trim() || '₹', 5),
+    receivedFrom: cleanReceivedFrom,
+    customerPhone: clampStr(draft.customerPhone.trim(), 30),
+    customerGstin: clampStr(draft.customerGstin.trim().toUpperCase(), 30),
+    amountReceived,
+    amountInWords,
+    paymentMode: normalizePaymentMode(draft.paymentMode),
+    referenceNo: clampStr(draft.referenceNo.trim(), 80),
+    instrumentDate: clampStr(draft.instrumentDate.trim(), 20),
+    paymentFor: clampStr(draft.paymentFor.trim(), 240),
+    notes: clampStr(draft.notes.trim(), 240),
+    linkedBillId: clampStr(linkedBillId, 128),
+    linkedBillNumber: clampStr(draft.linkedBillNumber.trim(), 40),
+    linkedBillTotal,
+    balanceAfterPayment: computedBalance,
+    showStamp: draft.showStamp !== false,
+    updatedByEmail: normalizedEmail,
+    updatedAt: serverTimestamp(),
+  };
+
+  let storedOwnerId = safeUid;
+  let storedCreatorEmail = normalizedEmail;
+  let updatedBillPayment: { billId: string; paymentStatus: PaymentStatus; paidAmount: number } | undefined;
+  const updatedBillPayments: { billId: string; paymentStatus: PaymentStatus; paidAmount: number }[] = [];
+
+  try {
+    await runTransaction(db, async (tx) => {
+      // Read phase: fetch all docs before issuing any writes
+      const existingSnap = await tx.get(receiptRef);
+      const isEditing = existingSnap.exists();
+      const prevData = isEditing ? existingSnap.data() : null;
+      const prevLinkedBillId =
+        prevData && typeof prevData.linkedBillId === 'string' && prevData.linkedBillId.trim()
+          ? sanitizeDocId(prevData.linkedBillId.trim(), 'bill')
+          : '';
+      const prevReceiptAmount = prevData
+        ? round2(Math.max(0, Number(prevData.amountReceived ?? 0)))
+        : 0;
+
+      const targetBillId = syncLinkedBill && linkedBillId ? linkedBillId : '';
+      const billRef = targetBillId
+        ? doc(db, 'workspaces', workspaceId, 'bills', targetBillId)
+        : null;
+      const prevBillRef =
+        isEditing && prevLinkedBillId && prevLinkedBillId !== targetBillId
+          ? doc(db, 'workspaces', workspaceId, 'bills', prevLinkedBillId)
+          : null;
+
+      const billSnap = billRef ? await tx.get(billRef) : null;
+      const prevBillSnap = prevBillRef ? await tx.get(prevBillRef) : null;
+
+      // Write phase
+      if (!isEditing) {
+        tx.set(receiptRef, {
+          ownerId: safeUid,
+          workspaceId,
+          createdByEmail: normalizedEmail,
+          createdAt: serverTimestamp(),
+          ...mutableFields,
+        });
+      } else if (prevData) {
+        storedOwnerId = String(prevData.ownerId || safeUid);
+        storedCreatorEmail = String(prevData.createdByEmail || normalizedEmail);
+        tx.update(receiptRef, mutableFields);
+      }
+
+      // If editing and the previous linked bill was unlinked or swapped, revert its paidAmount
+      if (prevBillRef && prevBillSnap && prevBillSnap.exists() && prevReceiptAmount > 0) {
+        const pbd = prevBillSnap.data();
+        const prevBillTotal = round2(Math.max(0, Number(pbd.grandTotal ?? 0)));
+        const prevBillPaid =
+          pbd.paymentStatus === 'paid'
+            ? prevBillTotal
+            : pbd.paymentStatus === 'partial'
+            ? Math.max(0, Number(pbd.paidAmount ?? 0))
+            : 0;
+        const revertedPaid = round2(Math.max(0, prevBillPaid - prevReceiptAmount));
+        const revertedStatus: PaymentStatus =
+          prevBillTotal > 0 && revertedPaid >= prevBillTotal - 0.01
+            ? 'paid'
+            : revertedPaid > 0
+            ? 'partial'
+            : 'unpaid';
+
+        tx.update(prevBillRef, {
+          paymentStatus: revertedStatus,
+          paidAmount: clampNum(revertedPaid, 0, 1000000000),
+          updatedByEmail: normalizedEmail,
+          updatedAt: serverTimestamp(),
+        });
+        updatedBillPayments.push({
+          billId: prevLinkedBillId,
+          paymentStatus: revertedStatus,
+          paidAmount: revertedPaid,
+        });
+      }
+
+      // Update the newly/currently linked bill
+      if (billRef && billSnap && billSnap.exists()) {
+        const bd = billSnap.data();
+        const billGrandTotal = round2(Math.max(0, Number(bd.grandTotal ?? linkedBillTotal)));
+        const existingPaid =
+          bd.paymentStatus === 'paid'
+            ? billGrandTotal
+            : bd.paymentStatus === 'partial'
+            ? Math.max(0, Number(bd.paidAmount ?? 0))
+            : 0;
+        const sameBillEdit = isEditing && prevLinkedBillId === targetBillId;
+        const nextPaidRaw = sameBillEdit
+          ? Math.max(0, existingPaid - prevReceiptAmount + amountReceived)
+          : existingPaid + amountReceived;
+        const nextPaid = round2(Math.min(billGrandTotal || nextPaidRaw, nextPaidRaw));
+        const nextStatus: PaymentStatus =
+          billGrandTotal > 0 && nextPaid >= billGrandTotal - 0.01
+            ? 'paid'
+            : nextPaid > 0
+            ? 'partial'
+            : 'unpaid';
+
+        tx.update(billRef, {
+          paymentStatus: nextStatus,
+          paidAmount: clampNum(nextPaid, 0, 1000000000),
+          updatedByEmail: normalizedEmail,
+          updatedAt: serverTimestamp(),
+        });
+        updatedBillPayment = {
+          billId: targetBillId,
+          paymentStatus: nextStatus,
+          paidAmount: nextPaid,
+        };
+        updatedBillPayments.push(updatedBillPayment);
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, receiptPath);
+  }
+
+  const now = Date.now();
+  return {
+    savedReceipt: {
+      id: receiptId,
+      ownerId: storedOwnerId,
+      workspaceId,
+      templateId,
+      receiptNumber: mutableFields.receiptNumber,
+      receiptDate: mutableFields.receiptDate,
+      currencySymbol: mutableFields.currencySymbol,
+      receivedFrom: mutableFields.receivedFrom,
+      customerPhone: mutableFields.customerPhone,
+      customerGstin: mutableFields.customerGstin,
+      amountReceived: mutableFields.amountReceived,
+      amountInWords: mutableFields.amountInWords,
+      paymentMode: mutableFields.paymentMode,
+      referenceNo: mutableFields.referenceNo,
+      instrumentDate: mutableFields.instrumentDate,
+      paymentFor: mutableFields.paymentFor,
+      notes: mutableFields.notes,
+      linkedBillId: mutableFields.linkedBillId,
+      linkedBillNumber: mutableFields.linkedBillNumber,
+      linkedBillTotal: mutableFields.linkedBillTotal,
+      balanceAfterPayment: mutableFields.balanceAfterPayment,
+      showStamp: mutableFields.showStamp,
+      createdByEmail: storedCreatorEmail,
+      updatedByEmail: actorEmail,
+      createdAtMs: draft.createdAtMs ?? now,
+      updatedAtMs: now,
+    },
+    updatedBillPayment,
+    updatedBillPayments,
+  };
+}
+
+export async function deleteWorkspaceReceipt(
+  receiptId: string,
+  actorEmail: string,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
+): Promise<{
+  updatedBillPayment?: { billId: string; paymentStatus: PaymentStatus; paidAmount: number };
+}> {
+  const path = `workspaces/${workspaceId}/receipts/${receiptId}`;
+  const receiptRef = doc(db, 'workspaces', workspaceId, 'receipts', receiptId);
+  const normalizedEmail = normalizeEmail(actorEmail);
+  let updatedBillPayment: { billId: string; paymentStatus: PaymentStatus; paidAmount: number } | undefined;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const receiptSnap = await tx.get(receiptRef);
+      if (!receiptSnap.exists()) return;
+
+      const rd = receiptSnap.data();
+      const linkedBillId = typeof rd.linkedBillId === 'string' ? rd.linkedBillId.trim() : '';
+      const receiptAmount = round2(Math.max(0, Number(rd.amountReceived ?? 0)));
+
+      let billRef = null;
+      let billSnap = null;
+      if (linkedBillId) {
+        billRef = doc(db, 'workspaces', workspaceId, 'bills', linkedBillId);
+        billSnap = await tx.get(billRef);
+      }
+
+      tx.delete(receiptRef);
+
+      if (billRef && billSnap && billSnap.exists()) {
+        const bd = billSnap.data();
+        const billGrandTotal = round2(Math.max(0, Number(bd.grandTotal ?? 0)));
+        const existingPaid =
+          bd.paymentStatus === 'paid'
+            ? billGrandTotal
+            : bd.paymentStatus === 'partial'
+            ? round2(Math.max(0, Number(bd.paidAmount ?? 0)))
+            : 0;
+        const nextPaid = round2(Math.max(0, existingPaid - receiptAmount));
+        const nextStatus: PaymentStatus =
+          billGrandTotal > 0 && nextPaid >= billGrandTotal - 0.01
+            ? 'paid'
+            : nextPaid > 0
+            ? 'partial'
+            : 'unpaid';
+
+        tx.update(billRef, {
+          paymentStatus: nextStatus,
+          paidAmount: clampNum(nextPaid, 0, 1000000000),
+          updatedByEmail: normalizedEmail,
+          updatedAt: serverTimestamp(),
+        });
+        updatedBillPayment = {
+          billId: linkedBillId,
+          paymentStatus: nextStatus,
+          paidAmount: nextPaid,
+        };
+      }
+    });
+    return { updatedBillPayment };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface FirmOverviewSummary {
+  firmId: FirmWorkspaceId;
+  totalBilled: number;
+  totalCollected: number;
+  totalPending: number;
+  billCount: number;
+  quoteCount: number;
+  receiptCount: number;
+  receiptsTotal: number;
+  cashTotal: number;
+  upiTotal: number;
+  bankTotal: number;
+  otherTotal: number;
+  monthBilled: number;
+  monthCollected: number;
+  gstCollected: number;
+}
+
+export async function loadFirmOverviewSummary(
+  workspaceId: FirmWorkspaceId,
+  monthKey: string
+): Promise<FirmOverviewSummary> {
+  const [billsSnap, receiptsSnap] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, 'workspaces', workspaceId, 'bills'),
+        where('workspaceId', '==', workspaceId),
+        limit(500)
+      )
+    ),
+    getDocs(
+      query(
+        collection(db, 'workspaces', workspaceId, 'receipts'),
+        where('workspaceId', '==', workspaceId),
+        limit(500)
+      )
+    ),
+  ]);
+
+  let totalBilled = 0;
+  let totalCollected = 0;
+  let billCount = 0;
+  let quoteCount = 0;
+  let monthBilled = 0;
+  let monthCollected = 0;
+  let gstCollected = 0;
+
+  for (const snap of billsSnap.docs) {
+    const d = snap.data();
+    if (d.docType === 'quote') {
+      quoteCount += 1;
+      continue;
+    }
+    const grand = round2(Math.max(0, Number(d.grandTotal ?? 0)));
+    const st = normalizePaymentStatus(d.paymentStatus);
+    const paid =
+      st === 'paid' ? grand : st === 'partial' ? Math.min(grand, Math.max(0, Number(d.paidAmount ?? 0))) : 0;
+    totalBilled = round2(totalBilled + grand);
+    totalCollected = round2(totalCollected + paid);
+    gstCollected = round2(gstCollected + (d.gstEnabled ? Number(d.gstAmount ?? 0) : 0));
+    billCount += 1;
+    if (String(d.billDate ?? '').startsWith(monthKey)) {
+      monthBilled = round2(monthBilled + grand);
+      monthCollected = round2(monthCollected + paid);
+    }
+  }
+
+  let receiptsTotal = 0;
+  let cashTotal = 0;
+  let upiTotal = 0;
+  let bankTotal = 0;
+  let otherTotal = 0;
+
+  for (const snap of receiptsSnap.docs) {
+    const d = snap.data();
+    const amt = round2(Math.max(0, Number(d.amountReceived ?? 0)));
+    receiptsTotal = round2(receiptsTotal + amt);
+    const mode = normalizePaymentMode(d.paymentMode);
+    if (mode === 'cash') cashTotal = round2(cashTotal + amt);
+    else if (mode === 'upi') upiTotal = round2(upiTotal + amt);
+    else if (mode === 'bank_transfer') bankTotal = round2(bankTotal + amt);
+    else otherTotal = round2(otherTotal + amt);
+  }
+
+  return {
+    firmId: workspaceId,
+    totalBilled,
+    totalCollected,
+    totalPending: round2(Math.max(0, totalBilled - totalCollected)),
+    billCount,
+    quoteCount,
+    receiptCount: receiptsSnap.docs.length,
+    receiptsTotal,
+    cashTotal,
+    upiTotal,
+    bankTotal,
+    otherTotal,
+    monthBilled,
+    monthCollected,
+    gstCollected,
+  };
 }

@@ -6,9 +6,12 @@ import {
   User,
 } from 'firebase/auth';
 import {
+  Check,
   CheckCircle2,
+  ChevronDown,
   Download,
   ExternalLink,
+  Grid2x2,
   Minus,
   Plus,
   Printer,
@@ -21,51 +24,84 @@ import {
   AppTab,
   BillDraft,
   BusinessProfile,
+  FirmWorkspaceId,
   PaymentStatus,
+  QuoteStatus,
+  ReceiptCopyLabelMode,
+  ReceiptDraft,
+  ReceiptPrintLayout,
   SavedBill,
   SavedCustomer,
+  SavedReceipt,
   ServicePreset,
   SignatureAsset,
 } from './types/billing';
 import { isAuthorizedEmail } from './lib/authAllowlist';
 import {
+  amountToIndianWords,
   computeBillTotals,
   formatCurrency,
   formatDisplayDate,
   paginateBillItems,
   recalculateItems,
+  round2,
 } from './lib/billingMath';
 import {
   createBlankItem,
   createDefaultBillDraft,
-  DEFAULT_BUSINESS_PROFILE,
-  formatBillNumber,
+  createDefaultReceiptDraft,
+  getNextBillNumberForFy,
+  getNextQuoteNumberForFy,
+  getTodayIso,
+  PAYMENT_MODE_LABELS,
 } from './lib/defaults';
-import { auth, googleProvider, testConnection } from './lib/firebase';
+import {
+  buildDefaultProfileForFirm,
+  FIRMS,
+  getDefaultFirmForEmail,
+  getFirmConfig,
+} from './lib/firms';
+import {
+  auth,
+  AuthErrorDetails,
+  ensureAuthPersistence,
+  formatAuthError,
+  googleProvider,
+  testConnection,
+} from './lib/firebase';
 import {
   deleteSharedBill,
   deleteSignatureAsset,
   deleteWorkspaceCustomer,
   deleteWorkspacePreset,
+  deleteWorkspaceReceipt,
   loadSharedWorkspace,
   saveBusinessProfile,
   saveSharedBill,
   saveSignatureAsset,
   saveWorkspaceCustomer,
   saveWorkspacePreset,
+  saveWorkspaceReceipt,
   updateBillPaymentStatus,
+  updateQuoteStatus,
 } from './lib/firestoreService';
 import {
+  buildWhatsAppReceiptShareUrl,
   buildWhatsAppShareUrl,
   exportPagesToPdf,
   exportPagesToPdfBlob,
   printPagesReliably,
 } from './lib/pdfExport';
 import { AuthGate } from './components/AuthGate';
+import { FirmSelectorScreen } from './components/FirmSelectorScreen';
 import { BillSheetSet } from './components/BillSheet';
 import { BillEditorPanel } from './components/BillEditorPanel';
 import { BillHistoryView } from './components/BillHistoryView';
+import { LedgerView } from './components/LedgerView';
+import { ReceiptSheetSet } from './components/ReceiptSheet';
+import { ReceiptsView } from './components/ReceiptsView';
 import { SettingsView } from './components/SettingsView';
+import { SwipeCarousel } from './components/SwipeCarousel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 interface ToastState {
@@ -86,8 +122,11 @@ function extractFriendlyError(err: unknown, fallback: string): string {
   }
 
   const lower = detail.toLowerCase();
+  if (lower.includes('quota exceeded') || lower.includes('resource-exhausted')) {
+    return `${fallback}: Daily database quota exceeded. It resets at midnight Pacific.`;
+  }
   if (lower.includes('permission') || lower.includes('insufficient')) {
-    return `${fallback}: Permission denied. Ensure you are signed in with an authorized account.`;
+    return `${fallback}: Permission denied. Ensure Firestore rules are deployed and you are signed in with an authorized account.`;
   }
   if (lower.includes('failed-precondition') || lower.includes('index')) {
     return `${fallback}: Database query needs setup. Please refresh and try again.`;
@@ -97,6 +136,12 @@ function extractFriendlyError(err: unknown, fallback: string): string {
   }
   if (lower.includes('unauthenticated')) {
     return `${fallback}: Session expired. Please sign in again.`;
+  }
+  if (lower.includes('not-found')) {
+    return `${fallback}: Database or document not found. Check your Firebase project configuration.`;
+  }
+  if (lower.includes('invalid-argument')) {
+    return `${fallback}: One or more fields are invalid. Check values and try again.`;
   }
   if (detail && detail.length <= 120) {
     return `${fallback}: ${detail}`;
@@ -112,15 +157,49 @@ function AppContent() {
   const [user, setUser] = useState<User | null>(null);
   const [deniedEmail, setDeniedEmail] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
 
-  const [profile, setProfile] = useState<BusinessProfile>(DEFAULT_BUSINESS_PROFILE);
+  const [activeFirmId, setActiveFirmId] = useState<FirmWorkspaceId | null>(null);
+  const [firmMenuOpen, setFirmMenuOpen] = useState(false);
+  const [pendingSwitchFirmId, setPendingSwitchFirmId] = useState<
+    FirmWorkspaceId | 'SELECTOR' | null
+  >(null);
+  const [pendingDuplicateConfirm, setPendingDuplicateConfirm] = useState<{
+    kind: 'bill' | 'quote' | 'receipt';
+    number: string;
+  } | null>(null);
+
+  const activeFirm = useMemo(
+    () => getFirmConfig(activeFirmId || 'primary'),
+    [activeFirmId]
+  );
+
+  const [profile, setProfile] = useState<BusinessProfile>(() =>
+    buildDefaultProfileForFirm('primary')
+  );
   const [signature, setSignature] = useState<SignatureAsset | null>(null);
   const [draft, setDraft] = useState<BillDraft>(() =>
-    createDefaultBillDraft(DEFAULT_BUSINESS_PROFILE)
+    createDefaultBillDraft(buildDefaultProfileForFirm('primary'), [], 'primary')
   );
   const [isDirty, setIsDirty] = useState(false);
 
   const [savedBills, setSavedBills] = useState<SavedBill[]>([]);
+  const [receipts, setReceipts] = useState<SavedReceipt[]>([]);
+  const [receiptDraft, setReceiptDraft] = useState<ReceiptDraft>(() =>
+    createDefaultReceiptDraft(buildDefaultProfileForFirm('primary'), [], 'primary')
+  );
+  const [receiptPrintLayout, setReceiptPrintLayout] = useState<ReceiptPrintLayout>('single-top');
+  const [receiptCopyLabelMode, setReceiptCopyLabelMode] = useState<ReceiptCopyLabelMode>('copy-labels');
+  const [syncLinkedBill, setSyncLinkedBill] = useState(true);
+  const [isSavingReceipt, setIsSavingReceipt] = useState(false);
+  const [isExportingReceiptPdf, setIsExportingReceiptPdf] = useState(false);
+  const [isPrintingReceipt, setIsPrintingReceipt] = useState(false);
+  const [historyReceiptAction, setHistoryReceiptAction] = useState<{
+    receipt: SavedReceipt;
+    mode: 'pdf' | 'print' | 'whatsapp';
+    layout: ReceiptPrintLayout;
+  } | null>(null);
+
   const [customers, setCustomers] = useState<SavedCustomer[]>([]);
   const [presets, setPresets] = useState<ServicePreset[]>([]);
   const [billsLoading, setBillsLoading] = useState(false);
@@ -143,9 +222,16 @@ function AppContent() {
   const [historyShareBill, setHistoryShareBill] = useState<SavedBill | null>(null);
 
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
+  const firmMenuRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const historyPageRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const receiptPageRef = useRef<HTMLDivElement | null>(null);
+  const historyReceiptPageRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const loadRequestRef = useRef(0);
+  const shareReceiptViaWhatsAppRef = useRef<
+    ((receiptLike: ReceiptDraft, node: HTMLDivElement | null) => Promise<void>) | null
+  >(null);
 
   const showToast = useCallback((message: string, tone: ToastState['tone'] = 'success') => {
     setToast({ message, tone });
@@ -157,26 +243,206 @@ function AppContent() {
     testConnection();
   }, []);
 
+  useEffect(() => {
+    document.title = activeFirmId
+      ? `${activeFirm.name} — Billing`
+      : 'Business Billing Suite';
+  }, [activeFirmId, activeFirm.name]);
+
+  // Close top-bar firm switcher dropdown on outside click / Escape
+  useEffect(() => {
+    if (!firmMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (firmMenuRef.current && !firmMenuRef.current.contains(e.target as Node)) {
+        setFirmMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFirmMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [firmMenuOpen]);
+
+  const loadFirmWorkspace = useCallback(
+    async (firmId: FirmWorkspaceId, targetUser?: User | null) => {
+      const currentUser = targetUser ?? user;
+      if (!currentUser?.email || !isAuthorizedEmail(currentUser.email)) return;
+
+      const reqId = ++loadRequestRef.current;
+      const baseProfile = buildDefaultProfileForFirm(firmId);
+
+      setActiveFirmId(firmId);
+      setFirmMenuOpen(false);
+      setPendingSwitchFirmId(null);
+      setActiveTab('editor');
+      setMobilePane('editor');
+      setWhatsAppBanner(null);
+      setHistoryExportBill(null);
+      setHistoryShareBill(null);
+      setHistoryReceiptAction(null);
+
+      // Immediately isolate UI state so previous firm's data never flashes
+      setSavedBills([]);
+      setReceipts([]);
+      setCustomers([]);
+      setPresets([]);
+      setSignature(null);
+      setProfile(baseProfile);
+      setDraft(createDefaultBillDraft(baseProfile, [], firmId));
+      setReceiptDraft(createDefaultReceiptDraft(baseProfile, [], firmId));
+      setSyncLinkedBill(true);
+      setIsDirty(false);
+      setBillsLoading(true);
+
+      try {
+        const data = await loadSharedWorkspace(
+          currentUser.uid,
+          currentUser.email.toLowerCase(),
+          firmId
+        );
+        if (loadRequestRef.current !== reqId) return;
+        setProfile(data.profile);
+        setSignature(data.signature);
+        setSavedBills(data.bills);
+        setReceipts(data.receipts);
+        setCustomers(data.customers);
+        setPresets(data.presets);
+        if (data.warnings.length > 0) {
+          showToast(data.warnings[0], 'error');
+        }
+        setDraft(
+          createDefaultBillDraft(
+            data.profile,
+            data.bills.map((b) => b.billNumber),
+            firmId
+          )
+        );
+        setReceiptDraft(
+          createDefaultReceiptDraft(
+            data.profile,
+            data.receipts.map((r) => r.receiptNumber),
+            firmId
+          )
+        );
+        setIsDirty(false);
+      } catch (err) {
+        if (loadRequestRef.current !== reqId) return;
+        console.error(err);
+        showToast(extractFriendlyError(err, `Could not load ${getFirmConfig(firmId).name}`), 'error');
+      } finally {
+        if (loadRequestRef.current === reqId) {
+          setBillsLoading(false);
+        }
+      }
+    },
+    [user, showToast]
+  );
+
+  const requestSwitchFirm = useCallback(
+    (target: FirmWorkspaceId | 'SELECTOR') => {
+      setFirmMenuOpen(false);
+      if (target === activeFirmId) return;
+      if (isDirty) {
+        setPendingSwitchFirmId(target);
+        return;
+      }
+      if (target === 'SELECTOR') {
+        loadRequestRef.current += 1;
+        const base = buildDefaultProfileForFirm('primary');
+        setActiveFirmId(null);
+        setSavedBills([]);
+        setReceipts([]);
+        setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+        setCustomers([]);
+        setPresets([]);
+        setSignature(null);
+        setIsDirty(false);
+        setWhatsAppBanner(null);
+        setHistoryReceiptAction(null);
+        setHistoryExportBill(null);
+        setHistoryShareBill(null);
+        setPendingDuplicateConfirm(null);
+        return;
+      }
+      void loadFirmWorkspace(target);
+    },
+    [activeFirmId, isDirty, loadFirmWorkspace]
+  );
+
+  const confirmPendingFirmSwitch = () => {
+    const target = pendingSwitchFirmId;
+    setPendingSwitchFirmId(null);
+    if (!target) return;
+    if (target === 'SELECTOR') {
+      loadRequestRef.current += 1;
+      const base = buildDefaultProfileForFirm('primary');
+      setActiveFirmId(null);
+      setSavedBills([]);
+      setReceipts([]);
+      setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+      setCustomers([]);
+      setPresets([]);
+      setSignature(null);
+      setIsDirty(false);
+      setWhatsAppBanner(null);
+      setHistoryReceiptAction(null);
+      setHistoryExportBill(null);
+      setHistoryShareBill(null);
+      setPendingDuplicateConfirm(null);
+      return;
+    }
+    void loadFirmWorkspace(target);
+  };
+
   // Strict Google Auth & Email Allowlist Gate
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       if (!nextUser) {
+        loadRequestRef.current += 1;
+        const base = buildDefaultProfileForFirm('primary');
         setUser(null);
+        setActiveFirmId(null);
+        setSavedBills([]);
+        setReceipts([]);
+        setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+        setCustomers([]);
+        setPresets([]);
+        setSignature(null);
+        setWhatsAppBanner(null);
+        setHistoryReceiptAction(null);
+        setHistoryExportBill(null);
+        setHistoryShareBill(null);
+        setPendingDuplicateConfirm(null);
         setAuthReady(true);
         return;
       }
 
-      // Immediately reject and sign out any account outside the strict 2-email allowlist
+      // Immediately reject and sign out any account outside the strict 4-email allowlist
       if (!nextUser.emailVerified || !isAuthorizedEmail(nextUser.email)) {
+        loadRequestRef.current += 1;
         const attempted = nextUser.email || null;
+        const base = buildDefaultProfileForFirm('primary');
         setDeniedEmail(attempted);
         setUser(null);
+        setActiveFirmId(null);
         setAuthReady(true);
         setSavedBills([]);
+        setReceipts([]);
+        setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
         setCustomers([]);
         setPresets([]);
-        setProfile(DEFAULT_BUSINESS_PROFILE);
+        setProfile(base);
         setSignature(null);
+        setWhatsAppBanner(null);
+        setHistoryReceiptAction(null);
+        setHistoryExportBill(null);
+        setHistoryShareBill(null);
+        setPendingDuplicateConfirm(null);
         try {
           await signOut(auth);
         } catch {
@@ -186,41 +452,18 @@ function AppContent() {
       }
 
       setDeniedEmail(null);
+      setAuthError(null);
       setUser(nextUser);
       setAuthReady(true);
-      setBillsLoading(true);
-
-      try {
-        const data = await loadSharedWorkspace(nextUser.uid, nextUser.email!.toLowerCase());
-        setProfile(data.profile);
-        setSignature(data.signature);
-        setSavedBills(data.bills);
-        setCustomers(data.customers);
-        setPresets(data.presets);
-        setDraft((prev) => {
-          if (
-            !prev.id &&
-            prev.customerName === '' &&
-            prev.items.every((i) => !i.description && !i.qty && !i.rate)
-          ) {
-            return createDefaultBillDraft(data.profile);
-          }
-          return prev;
-        });
-      } catch (err) {
-        console.error(err);
-        showToast(extractFriendlyError(err, 'Could not load workspace'), 'error');
-      } finally {
-        setBillsLoading(false);
-      }
+      // Do NOT auto-enter a firm — user chooses from FirmSelectorScreen first
     });
     return unsub;
-  }, [showToast]);
+  }, []);
 
   // Responsive fit-to-pane scale for A4 preview
   useEffect(() => {
     const el = previewContainerRef.current;
-    if (!el || !user) return;
+    if (!el || !user || !activeFirmId) return;
     const updateScale = () => {
       const horizontalPad = el.clientWidth < 640 ? 16 : 48;
       const available = Math.max(240, el.clientWidth - horizontalPad);
@@ -231,8 +474,16 @@ function AppContent() {
     const ro = new ResizeObserver(updateScale);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeTab, mobilePane, user]);
+  }, [activeTab, mobilePane, user, activeFirmId]);
 
+  const existingBillNumbers = useMemo(
+    () => savedBills.map((b) => b.billNumber),
+    [savedBills]
+  );
+  const nextBillNumberPreview = useMemo(
+    () => getNextBillNumberForFy(existingBillNumbers, undefined, activeFirm.billPrefix),
+    [existingBillNumbers, activeFirm.billPrefix]
+  );
   const effectiveZoom = manualZoom ?? fitZoom;
   const totals = useMemo(() => computeBillTotals(draft), [draft]);
   const pageCount = useMemo(
@@ -250,7 +501,7 @@ function AppContent() {
       const nodes = historyPageRefs.current.filter((n): n is HTMLDivElement => n !== null);
       if (!nodes.length) return;
       try {
-        await exportPagesToPdf(nodes, historyExportBill.billNumber || 'Assam-Net-Bill');
+        await exportPagesToPdf(nodes, historyExportBill.billNumber || `${activeFirm.billPrefix}-Bill`);
         showToast(`Downloaded ${historyExportBill.billNumber}.pdf`);
       } catch (err) {
         console.error(err);
@@ -267,7 +518,54 @@ function AppContent() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [historyExportBill, showToast]);
+  }, [historyExportBill, activeFirm.billPrefix, showToast]);
+
+  // Offscreen PDF export / Print for Saved Receipts History rows
+  useEffect(() => {
+    if (!historyReceiptAction) return;
+    let cancelled = false;
+    const run = async () => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      if (cancelled) return;
+      const node = historyReceiptPageRef.current;
+      if (!node) return;
+      const { receipt, mode, layout } = historyReceiptAction;
+      const baseName = `${receipt.receiptNumber || `${activeFirm.billPrefix}R-Receipt`}${
+        layout === 'three-up' ? '-3up' : ''
+      }`;
+      try {
+        if (mode === 'pdf') {
+          await exportPagesToPdf([node], baseName);
+          showToast(`Downloaded ${baseName}.pdf`);
+        } else if (mode === 'whatsapp') {
+          if (shareReceiptViaWhatsAppRef.current) {
+            await shareReceiptViaWhatsAppRef.current(receipt, node);
+          }
+        } else {
+          await printPagesReliably([node], baseName);
+        }
+      } catch (err) {
+        console.error(err);
+        showToast(
+          mode === 'pdf'
+            ? 'Could not generate receipt PDF.'
+            : mode === 'whatsapp'
+              ? 'Could not prepare receipt for WhatsApp.'
+              : 'Could not prepare receipt for print.',
+          'error'
+        );
+      } finally {
+        if (!cancelled) {
+          setHistoryReceiptAction(null);
+        }
+      }
+    };
+    const timer = window.setTimeout(run, 160);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [historyReceiptAction, activeFirm.billPrefix, showToast]);
 
   const shareBillNodesViaWhatsApp = useCallback(
     async (
@@ -278,13 +576,14 @@ function AppContent() {
       >,
       grandTotal: number
     ) => {
-      const filenameBase = billLike.billNumber.trim() || 'Assam-Net-Solutions-Bill';
+      const filenameBase = billLike.billNumber.trim() || `${activeFirm.billPrefix}-Bill`;
       const { blob, file, filename } = await exportPagesToPdfBlob(nodes, filenameBase);
       const amountLabel = formatCurrency(grandTotal, billLike.currencySymbol || '₹');
+      const businessLabel = profile.businessName || activeFirm.name;
       const waUrl = buildWhatsAppShareUrl({
         phone: billLike.customerPhone,
-        businessName: profile.businessName || 'Assam Net Solutions',
-        billNumber: billLike.billNumber || 'ANS',
+        businessName: businessLabel,
+        billNumber: billLike.billNumber || activeFirm.billPrefix,
         billDate: formatDisplayDate(billLike.billDate),
         customerName: billLike.customerName,
         amountLabel,
@@ -295,13 +594,13 @@ function AppContent() {
       const nav = navigator as Navigator & {
         canShare?: (data: ShareData) => boolean;
       };
-      const shareText = `Bill ${billLike.billNumber} from ${profile.businessName || 'Assam Net Solutions'} (${amountLabel})`;
+      const shareText = `Bill ${billLike.billNumber} from ${businessLabel} (${amountLabel})`;
 
       if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
         try {
           await nav.share({
             files: [file],
-            title: `${billLike.billNumber} - ${profile.businessName || 'Assam Net Solutions'}`,
+            title: `${billLike.billNumber} - ${businessLabel}`,
             text: shareText,
           });
           showToast(`Shared ${filename}`);
@@ -325,7 +624,7 @@ function AppContent() {
       setWhatsAppBanner({ billNumber: billLike.billNumber, url: waUrl, filename });
       showToast(`Downloaded ${filename}. Tap "Open WhatsApp" to send.`, 'info');
     },
-    [profile.businessName, profile.upiId, showToast]
+    [profile.businessName, profile.upiId, activeFirm.name, activeFirm.billPrefix, showToast]
   );
 
   // Offscreen PDF WhatsApp share for History rows
@@ -357,23 +656,24 @@ function AppContent() {
   }, [historyShareBill, shareBillNodesViaWhatsApp, showToast]);
 
   const handleSignIn = async () => {
+    if (authBusy) return;
     setAuthBusy(true);
+    setAuthError(null);
     try {
+      await ensureAuthPersistence();
       const cred = await signInWithPopup(auth, googleProvider);
       const signedEmail = cred.user.email?.toLowerCase();
       if (!cred.user.emailVerified || !isAuthorizedEmail(signedEmail)) {
         setDeniedEmail(cred.user.email || null);
         await signOut(auth);
-        showToast('Access restricted to authorized accounts only.', 'error');
         return;
       }
       setDeniedEmail(null);
+      setAuthError(null);
       showToast(`Signed in as ${signedEmail}`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        showToast('Sign-in failed. Please try again.', 'error');
-      }
+      console.error('Google Sign-In error:', err);
+      setAuthError(formatAuthError(err));
     } finally {
       setAuthBusy(false);
     }
@@ -382,8 +682,25 @@ function AppContent() {
   const handleSignOut = async () => {
     try {
       await signOut(auth);
+      loadRequestRef.current += 1;
       setDeniedEmail(null);
-      setDraft(createDefaultBillDraft(DEFAULT_BUSINESS_PROFILE));
+      setActiveFirmId(null);
+      setFirmMenuOpen(false);
+      setPendingSwitchFirmId(null);
+      const base = buildDefaultProfileForFirm('primary');
+      setProfile(base);
+      setSignature(null);
+      setSavedBills([]);
+      setReceipts([]);
+      setCustomers([]);
+      setPresets([]);
+      setDraft(createDefaultBillDraft(base, [], 'primary'));
+      setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+      setWhatsAppBanner(null);
+      setHistoryReceiptAction(null);
+      setHistoryExportBill(null);
+      setHistoryShareBill(null);
+      setPendingDuplicateConfirm(null);
       setIsDirty(false);
       showToast('Signed out', 'info');
     } catch {
@@ -397,7 +714,8 @@ function AppContent() {
   };
 
   const handleNewBill = () => {
-    setDraft(createDefaultBillDraft(profile));
+    if (!activeFirmId) return;
+    setDraft(createDefaultBillDraft(profile, existingBillNumbers, activeFirmId));
     setIsDirty(false);
     setActiveTab('editor');
     showToast('Ready for a new bill', 'info');
@@ -411,27 +729,36 @@ function AppContent() {
     setIsDirty(true);
   };
 
-  const handleSaveBill = async () => {
-    if (!user || !user.email || !isAuthorizedEmail(user.email)) return;
-    if (!draft.billNumber.trim()) {
-      showToast('Please enter a Bill No. before saving.', 'error');
-      return;
-    }
+  const performSaveBill = async () => {
+    if (!user || !user.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
     setIsSavingBill(true);
     try {
       const wasNew = !draft.id;
-      const result = await saveSharedBill(user.uid, user.email.toLowerCase(), draft, profile);
+      const result = await saveSharedBill(
+        user.uid,
+        user.email.toLowerCase(),
+        draft,
+        profile,
+        activeFirmId
+      );
       setDraft({
         ...draft,
         id: result.billId,
+        billNumber: result.savedBill.billNumber,
+        docType: result.savedBill.docType,
+        validUntil: result.savedBill.validUntil,
+        quoteStatus: result.savedBill.quoteStatus,
+        showHsn: result.savedBill.showHsn,
         templateId: result.savedBill.templateId,
+        paymentStatus: result.savedBill.paymentStatus,
+        paidAmount: result.savedBill.paidAmount,
         createdAtMs: result.savedBill.createdAtMs,
         updatedAtMs: result.savedBill.updatedAtMs,
         items: result.savedBill.items,
       });
       setIsDirty(false);
 
-      if (wasNew) {
+      if (wasNew && result.savedBill.docType !== 'quote') {
         setProfile((prev) => ({ ...prev, nextBillNumber: result.nextBillNumber }));
       }
       setSavedBills((prev) => {
@@ -443,15 +770,40 @@ function AppContent() {
       });
       showToast(
         wasNew
-          ? `Saved ${result.savedBill.billNumber} to shared ledger`
+          ? `Saved ${result.savedBill.billNumber} to ${activeFirm.name}`
           : `Updated ${result.savedBill.billNumber}`
       );
     } catch (err) {
       console.error(err);
-      showToast(extractFriendlyError(err, 'Failed to save bill'), 'error');
+      showToast(
+        extractFriendlyError(err, draft.docType === 'quote' ? 'Failed to save quote' : 'Failed to save bill'),
+        'error'
+      );
     } finally {
       setIsSavingBill(false);
     }
+  };
+
+  const handleSaveBill = async () => {
+    if (!user || !user.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
+    const isQuote = draft.docType === 'quote';
+    const trimmedNo = draft.billNumber.trim();
+    if (!trimmedNo) {
+      showToast(`Please enter a ${isQuote ? 'Quote' : 'Bill'} No. before saving.`, 'error');
+      return;
+    }
+    if (!draft.id) {
+      const lower = trimmedNo.toLowerCase();
+      const dup = savedBills.some((b) => String(b.billNumber || '').trim().toLowerCase() === lower);
+      if (dup) {
+        setPendingDuplicateConfirm({
+          kind: isQuote ? 'quote' : 'bill',
+          number: trimmedNo,
+        });
+        return;
+      }
+    }
+    await performSaveBill();
   };
 
   const handleExportPdf = async () => {
@@ -468,7 +820,7 @@ function AppContent() {
     }
     setIsExportingPdf(true);
     try {
-      const filename = draft.billNumber.trim() || 'Assam-Net-Solutions-Bill';
+      const filename = draft.billNumber.trim() || `${activeFirm.billPrefix}-Bill`;
       await exportPagesToPdf(nodes, filename);
       showToast(`Exported ${filename}.pdf`);
     } catch (err) {
@@ -518,7 +870,7 @@ function AppContent() {
     }
     setIsPrinting(true);
     try {
-      const title = draft.billNumber.trim() || 'Assam-Net-Solutions-Bill';
+      const title = draft.billNumber.trim() || `${activeFirm.billPrefix}-Bill`;
       const mode = await printPagesReliably(nodes, title);
       if (mode === 'native') {
         showToast('Print dialog sent. If blocked on mobile, tap Download PDF.', 'info');
@@ -538,6 +890,10 @@ function AppContent() {
       billNumber: bill.billNumber,
       billDate: bill.billDate,
       docTitle: bill.docTitle,
+      docType: bill.docType || 'bill',
+      validUntil: bill.validUntil || '',
+      quoteStatus: bill.quoteStatus || 'draft',
+      showHsn: Boolean(bill.showHsn),
       customerName: bill.customerName,
       customerPhone: bill.customerPhone || '',
       customerGstin: bill.customerGstin,
@@ -565,11 +921,19 @@ function AppContent() {
   };
 
   const handleDuplicateBill = (bill: SavedBill) => {
+    const today = getTodayIso();
+    const isQuote = bill.docType === 'quote';
     setDraft({
       templateId: bill.templateId,
-      billNumber: formatBillNumber(profile.billPrefix, profile.nextBillNumber, profile.padDigits),
-      billDate: new Date().toISOString().slice(0, 10),
+      billNumber: isQuote
+        ? getNextQuoteNumberForFy(existingBillNumbers, today, activeFirm.billPrefix)
+        : getNextBillNumberForFy(existingBillNumbers, today, activeFirm.billPrefix),
+      billDate: today,
       docTitle: bill.docTitle,
+      docType: isQuote ? 'quote' : 'bill',
+      validUntil: isQuote ? bill.validUntil || '' : '',
+      quoteStatus: 'draft',
+      showHsn: Boolean(bill.showHsn),
       customerName: bill.customerName,
       customerPhone: bill.customerPhone || '',
       customerGstin: bill.customerGstin,
@@ -586,14 +950,71 @@ function AppContent() {
       gstRate: bill.gstRate,
       showWords: bill.showWords,
       showSignature: bill.showSignature,
-      showUpiQr: Boolean(bill.showUpiQr && profile.upiId),
+      showUpiQr: Boolean(!isQuote && bill.showUpiQr && profile.upiId),
       paymentStatus: 'unpaid',
       paidAmount: 0,
       notes: bill.notes,
     });
     setIsDirty(true);
     setActiveTab('editor');
-    showToast('Duplicated into a new bill draft', 'info');
+    showToast(isQuote ? 'Duplicated into a new quote draft' : 'Duplicated into a new bill draft', 'info');
+  };
+
+  const handleConvertQuoteToBill = (quote: SavedBill) => {
+    const today = getTodayIso();
+    setDraft({
+      templateId: quote.templateId,
+      billNumber: getNextBillNumberForFy(existingBillNumbers, today, activeFirm.billPrefix),
+      billDate: today,
+      docTitle: quote.gstEnabled ? 'TAX INVOICE' : profile.defaultTitle,
+      docType: 'bill',
+      validUntil: '',
+      quoteStatus: 'draft',
+      showHsn: Boolean(quote.showHsn),
+      customerName: quote.customerName,
+      customerPhone: quote.customerPhone || '',
+      customerGstin: quote.customerGstin,
+      currencySymbol: quote.currencySymbol || profile.currencySymbol,
+      items: quote.items.map((it, idx) => ({
+        ...it,
+        id: createBlankItem(idx).id,
+      })),
+      discountEnabled: quote.discountEnabled,
+      discountType: quote.discountType,
+      discountValue: quote.discountValue,
+      gstEnabled: quote.gstEnabled,
+      gstMode: quote.gstMode,
+      gstRate: quote.gstRate,
+      showWords: quote.showWords,
+      showSignature: quote.showSignature,
+      showUpiQr: Boolean(profile.defaultShowUpiQr && profile.upiId?.trim()),
+      paymentStatus: 'unpaid',
+      paidAmount: 0,
+      notes: quote.notes,
+    });
+    setIsDirty(true);
+    setActiveTab('editor');
+    showToast(`Converted ${quote.billNumber} into a new bill draft`, 'info');
+  };
+
+  const handleUpdateQuoteStatus = async (billId: string, status: QuoteStatus) => {
+    if (!user?.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
+    const prevBills = savedBills;
+    setSavedBills((prev) =>
+      prev.map((b) =>
+        b.id === billId ? { ...b, quoteStatus: status, updatedByEmail: user.email!.toLowerCase() } : b
+      )
+    );
+    if (draft.id === billId) {
+      setDraft((d) => ({ ...d, quoteStatus: status }));
+    }
+    try {
+      await updateQuoteStatus(billId, user.email.toLowerCase(), status, activeFirmId);
+      showToast(`Quote marked ${status.charAt(0).toUpperCase() + status.slice(1)}`);
+    } catch (err) {
+      setSavedBills(prevBills);
+      showToast(extractFriendlyError(err, 'Could not update quote status'), 'error');
+    }
   };
 
   const handleUpdatePaymentStatus = async (
@@ -601,7 +1022,7 @@ function AppContent() {
     status: PaymentStatus,
     paidAmount: number
   ) => {
-    if (!user?.email || !isAuthorizedEmail(user.email)) return;
+    if (!user?.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
     const prevBills = savedBills;
     setSavedBills((prev) =>
       prev.map((b) =>
@@ -614,7 +1035,13 @@ function AppContent() {
       setDraft((d) => ({ ...d, paymentStatus: status, paidAmount }));
     }
     try {
-      await updateBillPaymentStatus(billId, user.email.toLowerCase(), status, paidAmount);
+      await updateBillPaymentStatus(
+        billId,
+        user.email.toLowerCase(),
+        status,
+        paidAmount,
+        activeFirmId
+      );
       showToast(`Marked as ${status === 'paid' ? 'Paid' : status === 'partial' ? 'Partial' : 'Unpaid'}`);
     } catch (err) {
       setSavedBills(prevBills);
@@ -622,15 +1049,357 @@ function AppContent() {
     }
   };
 
+  const existingReceiptNumbers = useMemo(
+    () => receipts.map((r) => r.receiptNumber),
+    [receipts]
+  );
+
+  const handleNewReceipt = useCallback(() => {
+    if (!activeFirmId) return;
+    setReceiptDraft(createDefaultReceiptDraft(profile, existingReceiptNumbers, activeFirmId));
+    setSyncLinkedBill(true);
+  }, [profile, existingReceiptNumbers, activeFirmId]);
+
+  const handleMakeReceiptFromBill = useCallback(
+    (bill: SavedBill) => {
+      if (!activeFirmId) return;
+      setReceiptDraft(createDefaultReceiptDraft(profile, existingReceiptNumbers, activeFirmId, bill));
+      setSyncLinkedBill(true);
+      setActiveTab('receipts');
+      showToast(`Receipt ready for ${bill.billNumber}`, 'info');
+    },
+    [profile, existingReceiptNumbers, activeFirmId, showToast]
+  );
+
+  const handleMakeReceiptFromActiveBill = useCallback(() => {
+    if (!activeFirmId) return;
+    const matchedSaved = draft.id ? savedBills.find((b) => b.id === draft.id) : null;
+    if (matchedSaved) {
+      handleMakeReceiptFromBill(matchedSaved);
+      return;
+    }
+    const activeTotals = computeBillTotals(draft);
+    const total = round2(Math.max(0, activeTotals.grandTotal || 0));
+    const alreadyPaid =
+      draft.paymentStatus === 'paid'
+        ? total
+        : draft.paymentStatus === 'partial'
+        ? round2(Math.max(0, draft.paidAmount || 0))
+        : 0;
+    const suggested = round2(Math.max(0, total - alreadyPaid)) || total;
+    const nextDraft = createDefaultReceiptDraft(profile, existingReceiptNumbers, activeFirmId);
+    setReceiptDraft({
+      ...nextDraft,
+      templateId: draft.templateId || profile.templateId,
+      currencySymbol: draft.currencySymbol || profile.currencySymbol || '₹',
+      receivedFrom: draft.customerName || '',
+      customerPhone: draft.customerPhone || '',
+      customerGstin: draft.customerGstin || '',
+      amountReceived: suggested,
+      amountInWords: amountToIndianWords(suggested),
+      paymentFor: draft.billNumber ? `Payment against Bill No. ${draft.billNumber}` : '',
+      linkedBillId: draft.id || '',
+      linkedBillNumber: draft.billNumber || '',
+      linkedBillTotal: total,
+      balanceAfterPayment: round2(Math.max(0, total - alreadyPaid - suggested)),
+    });
+    setSyncLinkedBill(Boolean(draft.id));
+    setActiveTab('receipts');
+    showToast('Pre-filled receipt from current bill', 'info');
+  }, [activeFirmId, draft, savedBills, profile, existingReceiptNumbers, handleMakeReceiptFromBill, showToast]);
+
+  const handleLinkBillToReceipt = useCallback(
+    (bill: SavedBill) => {
+      if (!activeFirmId) return;
+      const billTotal = round2(Math.max(0, bill.grandTotal || 0));
+      const alreadyPaid =
+        bill.paymentStatus === 'paid'
+          ? billTotal
+          : bill.paymentStatus === 'partial'
+          ? round2(Math.max(0, bill.paidAmount || 0))
+          : 0;
+      const due = round2(Math.max(0, billTotal - alreadyPaid));
+      const suggested = due > 0 ? due : billTotal;
+      setReceiptDraft((prev) => ({
+        ...prev,
+        templateId: bill.templateId || prev.templateId,
+        currencySymbol: bill.currencySymbol || prev.currencySymbol,
+        receivedFrom: bill.customerName || prev.receivedFrom,
+        customerPhone: bill.customerPhone || prev.customerPhone,
+        customerGstin: bill.customerGstin || prev.customerGstin,
+        amountReceived: suggested,
+        amountInWords: amountToIndianWords(suggested),
+        paymentFor: `Payment against Bill No. ${bill.billNumber}`,
+        linkedBillId: bill.id,
+        linkedBillNumber: bill.billNumber,
+        linkedBillTotal: billTotal,
+        balanceAfterPayment: round2(Math.max(0, billTotal - alreadyPaid - suggested)),
+      }));
+      setSyncLinkedBill(true);
+    },
+    [activeFirmId]
+  );
+
+  const handleUnlinkBillFromReceipt = useCallback(() => {
+    setReceiptDraft((prev) => ({
+      ...prev,
+      linkedBillId: '',
+      linkedBillNumber: '',
+      linkedBillTotal: 0,
+      balanceAfterPayment: 0,
+    }));
+  }, []);
+
+  const performSaveReceipt = async () => {
+    if (!user?.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
+    setIsSavingReceipt(true);
+    try {
+      const result = await saveWorkspaceReceipt(
+        user.uid,
+        user.email.toLowerCase(),
+        receiptDraft,
+        profile,
+        activeFirmId,
+        Boolean(syncLinkedBill && receiptDraft.linkedBillId)
+      );
+      setReceipts((prev) => {
+        const exists = prev.some((r) => r.id === result.savedReceipt.id);
+        const next = exists
+          ? prev.map((r) => (r.id === result.savedReceipt.id ? result.savedReceipt : r))
+          : [result.savedReceipt, ...prev];
+        return next.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      });
+      setReceiptDraft(result.savedReceipt);
+      const allUpdates = result.updatedBillPayments;
+      if (allUpdates.length > 0) {
+        const updateMap = new Map(allUpdates.map((u) => [u.billId, u]));
+        const actorEmail = user.email!.toLowerCase();
+        setSavedBills((prev) =>
+          prev.map((b) => {
+            const match = updateMap.get(b.id);
+            return match
+              ? {
+                  ...b,
+                  paymentStatus: match.paymentStatus,
+                  paidAmount: match.paidAmount,
+                  updatedByEmail: actorEmail,
+                }
+              : b;
+          })
+        );
+        const draftMatch = draft.id ? updateMap.get(draft.id) : undefined;
+        if (draftMatch) {
+          setDraft((d) => ({
+            ...d,
+            paymentStatus: draftMatch.paymentStatus,
+            paidAmount: draftMatch.paidAmount,
+          }));
+        }
+      }
+      if (result.updatedBillPayment) {
+        const { paymentStatus } = result.updatedBillPayment;
+        showToast(
+          `Saved ${result.savedReceipt.receiptNumber} · Bill marked ${
+            paymentStatus === 'paid' ? 'Paid' : paymentStatus === 'partial' ? 'Partial' : 'Unpaid'
+          }`
+        );
+      } else {
+        showToast(`Saved receipt ${result.savedReceipt.receiptNumber}`);
+      }
+    } catch (err) {
+      console.error(err);
+      showToast(extractFriendlyError(err, 'Could not save receipt'), 'error');
+    } finally {
+      setIsSavingReceipt(false);
+    }
+  };
+
+  const handleSaveReceipt = async () => {
+    if (!user?.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
+    if (!receiptDraft.receivedFrom.trim()) {
+      showToast('Enter the customer / payer name before saving.', 'error');
+      return;
+    }
+    const trimmedNo = receiptDraft.receiptNumber.trim();
+    if (!trimmedNo) {
+      showToast('Receipt number is required.', 'error');
+      return;
+    }
+    if ((receiptDraft.amountReceived || 0) <= 0) {
+      showToast('Enter a receipt amount greater than 0 before saving.', 'error');
+      return;
+    }
+    if (!receiptDraft.id) {
+      const lower = trimmedNo.toLowerCase();
+      const dup = receipts.some((r) => String(r.receiptNumber || '').trim().toLowerCase() === lower);
+      if (dup) {
+        setPendingDuplicateConfirm({
+          kind: 'receipt',
+          number: trimmedNo,
+        });
+        return;
+      }
+    }
+    await performSaveReceipt();
+  };
+
+  const handleOpenSavedReceipt = (receipt: SavedReceipt) => {
+    setReceiptDraft(receipt);
+    setSyncLinkedBill(Boolean(receipt.linkedBillId));
+    setActiveTab('receipts');
+  };
+
+  const handleDeleteReceipt = async (receiptId: string) => {
+    if (!user?.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
+    try {
+      const result = await deleteWorkspaceReceipt(
+        receiptId,
+        user.email.toLowerCase(),
+        activeFirmId
+      );
+      setReceipts((prev) => prev.filter((r) => r.id !== receiptId));
+      if (receiptDraft.id === receiptId) {
+        setReceiptDraft((prev) => ({ ...prev, id: undefined }));
+      }
+      if (result.updatedBillPayment) {
+        const { billId, paymentStatus, paidAmount } = result.updatedBillPayment;
+        setSavedBills((prev) =>
+          prev.map((b) =>
+            b.id === billId
+              ? { ...b, paymentStatus, paidAmount, updatedByEmail: user.email!.toLowerCase() }
+              : b
+          )
+        );
+        if (draft.id === billId) {
+          setDraft((d) => ({ ...d, paymentStatus, paidAmount }));
+        }
+        showToast(
+          `Receipt deleted · Linked bill marked ${
+            paymentStatus === 'paid' ? 'Paid' : paymentStatus === 'partial' ? 'Partial' : 'Unpaid'
+          }`,
+          'info'
+        );
+      } else {
+        showToast('Receipt deleted', 'info');
+      }
+    } catch (err) {
+      console.error(err);
+      showToast(extractFriendlyError(err, 'Could not delete receipt'), 'error');
+    }
+  };
+
+  const handleExportReceiptPdf = async () => {
+    const node = receiptPageRef.current;
+    if (!node) return;
+    setIsExportingReceiptPdf(true);
+    const filename = `${receiptDraft.receiptNumber || `${activeFirm.billPrefix}R-Receipt`}${
+      receiptPrintLayout === 'three-up' ? '-3up' : ''
+    }`;
+    try {
+      await exportPagesToPdf([node], filename);
+      showToast(`Downloaded ${filename}.pdf`);
+    } catch (err) {
+      console.error(err);
+      showToast('Could not generate receipt PDF. Please try again.', 'error');
+    } finally {
+      setIsExportingReceiptPdf(false);
+    }
+  };
+
+  const handlePrintReceipt = async () => {
+    const node = receiptPageRef.current;
+    if (!node) return;
+    setIsPrintingReceipt(true);
+    const title = `${receiptDraft.receiptNumber || `${activeFirm.billPrefix}R-Receipt`}${
+      receiptPrintLayout === 'three-up' ? '-3up' : ''
+    }`;
+    try {
+      await printPagesReliably([node], title);
+    } catch (err) {
+      console.error(err);
+      showToast('Could not prepare receipt for print.', 'error');
+    } finally {
+      setIsPrintingReceipt(false);
+    }
+  };
+
+  const shareReceiptViaWhatsApp = useCallback(
+    async (receiptLike: ReceiptDraft, node: HTMLDivElement | null) => {
+      const filenameBase = `${receiptLike.receiptNumber || `${activeFirm.billPrefix}R-Receipt`}`;
+      const amountLabel = formatCurrency(
+        receiptLike.amountReceived || 0,
+        receiptLike.currencySymbol || profile.currencySymbol || '₹'
+      );
+      const waUrl = buildWhatsAppReceiptShareUrl({
+        phone: receiptLike.customerPhone,
+        businessName: profile.businessName || activeFirm.name,
+        receiptNumber: receiptLike.receiptNumber || `${activeFirm.billPrefix}R`,
+        receiptDate: formatDisplayDate(receiptLike.receiptDate),
+        receivedFrom: receiptLike.receivedFrom,
+        amountLabel,
+        paymentModeLabel: PAYMENT_MODE_LABELS[receiptLike.paymentMode] || 'Cash',
+        referenceNo: receiptLike.referenceNo,
+        linkedBillNumber: receiptLike.linkedBillNumber,
+      });
+
+      if (node) {
+        try {
+          const { file, filename } = await exportPagesToPdfBlob([node], filenameBase);
+          const nav = navigator as Navigator & {
+            canShare?: (data: ShareData) => boolean;
+          };
+          if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
+            await nav.share({
+              files: [file],
+              title: `Receipt ${receiptLike.receiptNumber}`,
+              text: `Payment Receipt ${receiptLike.receiptNumber} (${amountLabel})`,
+            });
+            showToast('Receipt shared');
+            return;
+          }
+          const url = URL.createObjectURL(file);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          setWhatsAppBanner({
+            billNumber: receiptLike.receiptNumber,
+            url: waUrl,
+            filename,
+          });
+          showToast('Receipt PDF downloaded · Open WhatsApp to send');
+          return;
+        } catch (err) {
+          console.error(err);
+        }
+      }
+
+      showToast('Could not generate receipt PDF. Please try again.', 'error');
+    },
+    [activeFirm.billPrefix, activeFirm.name, profile.businessName, profile.currencySymbol, showToast]
+  );
+
+  useEffect(() => {
+    shareReceiptViaWhatsAppRef.current = shareReceiptViaWhatsApp;
+  }, [shareReceiptViaWhatsApp]);
+
   const handleSaveCustomer = async (customer: {
     id?: string;
     name: string;
     phone: string;
     gstin: string;
   }) => {
-    if (!user?.email || !isAuthorizedEmail(user.email)) return;
+    if (!user?.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
     try {
-      const saved = await saveWorkspaceCustomer(user.uid, user.email.toLowerCase(), customer);
+      const saved = await saveWorkspaceCustomer(
+        user.uid,
+        user.email.toLowerCase(),
+        customer,
+        activeFirmId
+      );
       setCustomers((prev) => {
         const exists = prev.some((c) => c.id === saved.id);
         const next = exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved];
@@ -638,13 +1407,16 @@ function AppContent() {
       });
       showToast(`Saved customer "${saved.name}"`);
     } catch (err) {
-      showToast(extractFriendlyError(err, 'Could not save customer'), 'error');
+      const message = extractFriendlyError(err, 'Could not save customer');
+      showToast(message, 'error');
+      throw new Error(message);
     }
   };
 
   const handleDeleteCustomer = async (customerId: string) => {
+    if (!activeFirmId) return;
     try {
-      await deleteWorkspaceCustomer(customerId);
+      await deleteWorkspaceCustomer(customerId, activeFirmId);
       setCustomers((prev) => prev.filter((c) => c.id !== customerId));
       showToast('Customer removed', 'info');
     } catch (err) {
@@ -658,9 +1430,14 @@ function AppContent() {
     defaultQty: string;
     defaultRate: string;
   }) => {
-    if (!user?.email || !isAuthorizedEmail(user.email)) return;
+    if (!user?.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
     try {
-      const saved = await saveWorkspacePreset(user.uid, user.email.toLowerCase(), preset);
+      const saved = await saveWorkspacePreset(
+        user.uid,
+        user.email.toLowerCase(),
+        preset,
+        activeFirmId
+      );
       setPresets((prev) => {
         const exists = prev.some((p) => p.id === saved.id);
         const next = exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [...prev, saved];
@@ -668,13 +1445,16 @@ function AppContent() {
       });
       showToast(`Saved preset "${saved.description}"`);
     } catch (err) {
-      showToast(extractFriendlyError(err, 'Could not save preset'), 'error');
+      const message = extractFriendlyError(err, 'Could not save preset');
+      showToast(message, 'error');
+      throw new Error(message);
     }
   };
 
   const handleDeletePreset = async (presetId: string) => {
+    if (!activeFirmId) return;
     try {
-      await deleteWorkspacePreset(presetId);
+      await deleteWorkspacePreset(presetId, activeFirmId);
       setPresets((prev) => prev.filter((p) => p.id !== presetId));
       showToast('Preset removed', 'info');
     } catch (err) {
@@ -683,9 +1463,9 @@ function AppContent() {
   };
 
   const handleDeleteBill = async (billId: string) => {
-    if (!user) return;
+    if (!user || !activeFirmId) return;
     try {
-      await deleteSharedBill(billId);
+      await deleteSharedBill(billId, activeFirmId);
       setSavedBills((prev) => prev.filter((b) => b.id !== billId));
       if (draft.id === billId) {
         setDraft((prev) => ({ ...prev, id: undefined }));
@@ -699,10 +1479,10 @@ function AppContent() {
   };
 
   const handleSaveSettings = async (nextProfile: BusinessProfile) => {
-    if (!user || !user.email || !isAuthorizedEmail(user.email)) return;
+    if (!user || !user.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
     setIsSavingSettings(true);
     try {
-      await saveBusinessProfile(user.uid, user.email.toLowerCase(), nextProfile);
+      await saveBusinessProfile(user.uid, user.email.toLowerCase(), nextProfile, activeFirmId);
       const prevTemplate = profile.templateId;
       setProfile(nextProfile);
 
@@ -715,15 +1495,6 @@ function AppContent() {
               ? nextProfile.templateId
               : prev.templateId,
           currencySymbol: nextProfile.currencySymbol || '₹',
-          billNumber:
-            prev.billNumber ===
-            formatBillNumber(profile.billPrefix, profile.nextBillNumber, profile.padDigits)
-              ? formatBillNumber(
-                  nextProfile.billPrefix,
-                  nextProfile.nextBillNumber,
-                  nextProfile.padDigits
-                )
-              : prev.billNumber,
         }));
       }
       showToast('Settings & theme saved');
@@ -736,20 +1507,47 @@ function AppContent() {
   };
 
   const handleUploadSignature = async (dataUrl: string, fileName: string) => {
-    if (!user || !user.email || !isAuthorizedEmail(user.email)) return;
-    await saveSignatureAsset(user.uid, user.email.toLowerCase(), dataUrl, fileName);
-    setSignature({ ownerId: user.uid, dataUrl, fileName });
-    showToast('Signature saved to shared workspace');
+    if (!user || !user.email || !isAuthorizedEmail(user.email) || !activeFirmId) {
+      const message = 'Please sign in with an authorized account to upload a signature.';
+      showToast(message, 'error');
+      throw new Error(message);
+    }
+    try {
+      await saveSignatureAsset(
+        user.uid,
+        user.email.toLowerCase(),
+        dataUrl,
+        fileName,
+        activeFirmId
+      );
+      setSignature({ ownerId: user.uid, dataUrl, fileName });
+      showToast('Signature saved to firm workspace');
+    } catch (err) {
+      console.error(err);
+      const message = extractFriendlyError(err, 'Could not save signature');
+      showToast(message, 'error');
+      throw new Error(message);
+    }
   };
 
   const handleDeleteSignature = async () => {
-    if (!user) return;
-    await deleteSignatureAsset();
-    setSignature(null);
-    showToast('Restored default official stamp', 'info');
+    if (!user || !activeFirmId) return;
+    try {
+      await deleteSignatureAsset(activeFirmId);
+      setSignature(null);
+      showToast(
+        activeFirm.hasDefaultStamp ? 'Restored default official stamp' : 'Removed custom signature',
+        'info'
+      );
+    } catch (err) {
+      console.error(err);
+      const message = extractFriendlyError(err, 'Could not update signature');
+      showToast(message, 'error');
+      throw new Error(message);
+    }
   };
 
-  // STRICT AUTH GATE: Nobody outside the 2 allowlisted verified Google accounts enters the app!
+  // STRICT AUTH GATE: Nobody outside the 4 allowlisted verified Google accounts enters the app!
   if (!authReady) {
     return <AuthGate mode="loading" authBusy={false} onSignIn={handleSignIn} />;
   }
@@ -760,7 +1558,21 @@ function AppContent() {
         mode={deniedEmail ? 'denied' : 'signin'}
         deniedEmail={deniedEmail}
         authBusy={authBusy}
+        authError={authError}
+        onDismissError={() => setAuthError(null)}
         onSignIn={handleSignIn}
+      />
+    );
+  }
+
+  // FIRM SELECTOR STEP: Login -> Firm Selector Dropdown -> Billing System
+  if (!activeFirmId) {
+    return (
+      <FirmSelectorScreen
+        userEmail={user.email || ''}
+        initialFirmId={getDefaultFirmForEmail(user.email)}
+        onSelectFirm={(firmId) => void loadFirmWorkspace(firmId, user)}
+        onSignOut={handleSignOut}
       />
     );
   }
@@ -768,22 +1580,104 @@ function AppContent() {
   const unscaledPreviewHeight = pageCount * 1123 + Math.max(0, pageCount - 1) * 32;
 
   return (
-    <div className="print-shell min-h-screen flex flex-col bg-[#F4F7FA]">
-      {/* Top Navigation Bar — Strictly company name & menus */}
-      <header className="no-print h-14 px-3 sm:px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-3 sm:gap-8 shrink-0 z-20">
-        <button
-          type="button"
-          onClick={() => setActiveTab('editor')}
-          className="text-sm sm:text-base font-extrabold tracking-tight text-[#0F2D5E] whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          Assam Net Solutions
-        </button>
+    <div className="print-shell min-h-screen flex flex-col bg-[#F4F7FA] overflow-x-clip">
+      {/* Top Navigation Bar — Active firm switcher dropdown & clean tabs */}
+      <header className="no-print h-14 px-3 sm:px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-8 shrink-0 z-30">
+        <div className="relative shrink-0" ref={firmMenuRef}>
+          <button
+            type="button"
+            onClick={() => setFirmMenuOpen((open) => !open)}
+            aria-haspopup="menu"
+            aria-expanded={firmMenuOpen}
+            className="inline-flex items-center gap-2 py-1 pr-1.5 sm:pr-2 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <img
+              src={activeFirm.logoSrc}
+              alt={activeFirm.name}
+              className="h-7 w-auto max-w-[40px] sm:max-w-[44px] object-contain shrink-0"
+            />
+            <span
+              className="text-sm sm:text-base font-extrabold tracking-tight truncate max-w-[132px] sm:max-w-none"
+              style={{ color: activeFirm.accentHex }}
+            >
+              {activeFirm.name}
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                firmMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
 
-        <nav className="flex items-center gap-4 sm:gap-7 text-xs sm:text-sm font-medium h-full">
+          {firmMenuOpen && (
+            <div
+              role="menu"
+              className="absolute left-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-[0_14px_38px_-14px_rgba(15,23,42,0.28)] py-1.5 z-50"
+            >
+              <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                Switch Firm
+              </div>
+              {FIRMS.map((firm) => {
+                const selected = firm.id === activeFirmId;
+                return (
+                  <button
+                    key={firm.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => requestSwitchFirm(firm.id)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-left transition-colors cursor-pointer ${
+                      selected ? 'bg-slate-50' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="w-8 h-8 rounded-md bg-white border border-slate-200 flex items-center justify-center p-1 shrink-0">
+                      <img
+                        src={firm.logoSrc}
+                        alt={firm.name}
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-slate-900 truncate">{firm.name}</div>
+                      <div className="text-[11px] font-mono text-slate-500 truncate">
+                        {firm.billPrefix} · {firm.categoryLabel}
+                      </div>
+                    </div>
+                    {selected && (
+                      <Check
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: firm.accentHex }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+              <div className="my-1 border-t border-slate-100" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => requestSwitchFirm('SELECTOR')}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                <Grid2x2 className="w-3.5 h-3.5" />
+                Firm Selector Screen
+              </button>
+            </div>
+          )}
+        </div>
+
+        <SwipeCarousel
+          className="flex-1 sm:flex-none h-full"
+          contentClassName="flex items-center gap-4 sm:gap-7 text-xs sm:text-sm font-medium h-full sm:justify-end"
+          fadeColor="#ffffff"
+          fadeWidth={24}
+          ariaLabel="Navigation tabs"
+        >
           {(
             [
               { id: 'editor', label: 'Editor' },
+              { id: 'receipts', label: 'Receipts' },
               { id: 'history', label: 'History' },
+              { id: 'ledger', label: 'Ledger' },
               { id: 'settings', label: 'Settings' },
             ] as const
           ).map((item) => {
@@ -795,15 +1689,20 @@ function AppContent() {
                 onClick={() => setActiveTab(item.id)}
                 className={`h-full inline-flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'border-[#0F2D5E] text-[#0F2D5E] font-semibold'
+                    ? 'font-semibold'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
+                style={
+                  active
+                    ? { borderBottomColor: activeFirm.accentHex, color: activeFirm.accentHex }
+                    : undefined
+                }
               >
                 {item.label}
               </button>
             );
           })}
-        </nav>
+        </SwipeCarousel>
       </header>
 
       {/* Mobile Editor/Preview Switcher */}
@@ -844,9 +1743,11 @@ function AppContent() {
               <BillEditorPanel
                 bill={draft}
                 totals={totals}
+                firm={activeFirm}
                 defaultTemplateId={profile.templateId}
                 customers={customers}
                 presets={presets}
+                existingBillNumbers={existingBillNumbers}
                 hasUpiId={Boolean(profile.upiId?.trim())}
                 onChange={handleDraftChange}
                 onNewBill={handleNewBill}
@@ -854,6 +1755,7 @@ function AppContent() {
                 onSaveCustomerQuick={handleSaveCustomer}
                 onOpenSettings={() => setActiveTab('settings')}
                 onClearRows={handleClearRows}
+                onMakeReceipt={handleMakeReceiptFromActiveBill}
                 isSaving={isSavingBill}
                 isDirty={isDirty}
                 hasSignature={Boolean(signature?.dataUrl)}
@@ -867,14 +1769,20 @@ function AppContent() {
               }`}
             >
               <div className="no-print min-h-[44px] px-3 sm:px-4 py-1.5 bg-white/95 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-                <div className="text-xs text-slate-600 tabular-nums whitespace-nowrap truncate">
+                <div className="text-xs text-slate-600 tabular-nums whitespace-nowrap shrink-0">
                   <span className="hidden sm:inline">A4 Portrait · 210 × 297 mm · </span>
                   <span className="sm:hidden font-medium text-slate-700">A4 · </span>
                   {pageCount} {pageCount === 1 ? 'page' : 'pages'}
                 </div>
 
-                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                  <div className="hidden md:inline-flex items-center gap-1 border border-slate-200 bg-white rounded-md px-1 py-0.5">
+                <SwipeCarousel
+                  className="min-w-0"
+                  contentClassName="flex items-center gap-1.5 sm:gap-2 min-w-max justify-end"
+                  fadeColor="#fefefe"
+                  fadeWidth={22}
+                  ariaLabel="Bill preview actions"
+                >
+                  <div className="hidden md:inline-flex items-center gap-1 border border-slate-200 bg-white rounded-md px-1 py-0.5 shrink-0">
                     <button
                       type="button"
                       onClick={() =>
@@ -942,7 +1850,8 @@ function AppContent() {
                     onClick={handleExportPdf}
                     disabled={isExportingPdf}
                     title="Download PDF"
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white bg-[#0F2D5E] rounded-md hover:bg-[#15538E] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white rounded-md hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                    style={{ backgroundColor: activeFirm.accentHex }}
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">
@@ -956,12 +1865,13 @@ function AppContent() {
                     onClick={handlePrint}
                     disabled={isPrinting}
                     title="Print A4"
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-[#0F2D5E] bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    style={{ color: activeFirm.accentHex }}
                   >
                     <Printer className="w-3.5 h-3.5" />
                     {isPrinting ? 'Preparing...' : 'Print'}
                   </button>
-                </div>
+                </SwipeCarousel>
               </div>
 
               <div
@@ -980,6 +1890,7 @@ function AppContent() {
                     totals={totals}
                     profile={profile}
                     signature={signature}
+                    firm={activeFirm}
                     pageRefs={pageRefs}
                   />
                 </div>
@@ -988,18 +1899,82 @@ function AppContent() {
           </div>
         )}
 
+        {activeTab === 'receipts' && (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <ReceiptsView
+              receiptDraft={receiptDraft}
+              onDraftChange={setReceiptDraft}
+              receipts={receipts}
+              bills={savedBills}
+              customers={customers}
+              profile={profile}
+              signature={signature}
+              firm={activeFirm}
+              isLoading={billsLoading}
+              isSaving={isSavingReceipt}
+              isExportingPdf={isExportingReceiptPdf}
+              isPrinting={isPrintingReceipt}
+              syncLinkedBill={syncLinkedBill}
+              onSyncLinkedBillChange={setSyncLinkedBill}
+              printLayout={receiptPrintLayout}
+              onPrintLayoutChange={setReceiptPrintLayout}
+              copyLabelMode={receiptCopyLabelMode}
+              onCopyLabelModeChange={setReceiptCopyLabelMode}
+              pageRef={receiptPageRef}
+              onNewReceipt={handleNewReceipt}
+              onLinkBill={handleLinkBillToReceipt}
+              onUnlinkBill={handleUnlinkBillFromReceipt}
+              onSaveReceipt={handleSaveReceipt}
+              onOpenSavedReceipt={handleOpenSavedReceipt}
+              onDeleteReceipt={handleDeleteReceipt}
+              onExportPdf={handleExportReceiptPdf}
+              onPrint={handlePrintReceipt}
+              onShareWhatsApp={() => void shareReceiptViaWhatsApp(receiptDraft, receiptPageRef.current)}
+              onExportHistoryReceiptPdf={(receipt, layout) =>
+                setHistoryReceiptAction({ receipt, mode: 'pdf', layout })
+              }
+              onPrintHistoryReceipt={(receipt, layout) =>
+                setHistoryReceiptAction({ receipt, mode: 'print', layout })
+              }
+              onShareHistoryReceiptWhatsApp={(receipt) =>
+                setHistoryReceiptAction({ receipt, mode: 'whatsapp', layout: 'single-top' })
+              }
+            />
+          </div>
+        )}
+
         {activeTab === 'history' && (
           <div className="no-print flex-1 overflow-y-auto clean-scroll">
             <BillHistoryView
               bills={savedBills}
+              firmPrefix={activeFirm.billPrefix}
               isLoading={billsLoading}
               onOpenBill={handleOpenSavedBill}
               onDuplicateBill={handleDuplicateBill}
               onExportBillPdf={(bill) => setHistoryExportBill(bill)}
               onShareBillWhatsApp={(bill) => setHistoryShareBill(bill)}
               onUpdatePaymentStatus={handleUpdatePaymentStatus}
+              onUpdateQuoteStatus={handleUpdateQuoteStatus}
+              onConvertQuoteToBill={handleConvertQuoteToBill}
               onDeleteBill={handleDeleteBill}
+              onMakeReceipt={handleMakeReceiptFromBill}
               onCreateNew={handleNewBill}
+            />
+          </div>
+        )}
+
+        {activeTab === 'ledger' && (
+          <div className="no-print flex-1 overflow-y-auto clean-scroll">
+            <LedgerView
+              bills={savedBills}
+              receipts={receipts}
+              customers={customers}
+              profile={profile}
+              signature={signature}
+              firm={activeFirm}
+              isLoading={billsLoading}
+              onNotify={showToast}
+              onSwitchFirm={(firmId) => requestSwitchFirm(firmId)}
             />
           </div>
         )}
@@ -1007,11 +1982,13 @@ function AppContent() {
         {activeTab === 'settings' && (
           <div className="no-print flex-1 overflow-y-auto clean-scroll">
             <SettingsView
-              key={`${user.uid}_${profile.nextBillNumber}_${profile.templateId}_${profile.logoId || 'original'}_${profile.businessName}_${profile.upiId || ''}_${profile.defaultShowUpiQr ? '1' : '0'}`}
+              key={`${activeFirmId}_${user.uid}_${profile.nextBillNumber}_${profile.templateId}_${profile.businessName}_${profile.upiId || ''}_${profile.defaultShowUpiQr ? '1' : '0'}`}
               profile={profile}
               signature={signature}
               customers={customers}
               presets={presets}
+              firm={activeFirm}
+              nextBillNumberPreview={nextBillNumberPreview}
               userEmail={user.email || ''}
               onSignOut={handleSignOut}
               onSaveProfile={handleSaveSettings}
@@ -1037,7 +2014,25 @@ function AppContent() {
             totals={computeBillTotals((historyExportBill || historyShareBill)!)}
             profile={profile}
             signature={signature}
+            firm={activeFirm}
             pageRefs={historyPageRefs}
+          />
+        </div>
+      )}
+
+      {historyReceiptAction && (
+        <div
+          className="no-print fixed -left-[12000px] top-0 pointer-events-none opacity-100"
+          aria-hidden="true"
+        >
+          <ReceiptSheetSet
+            receipt={historyReceiptAction.receipt}
+            profile={profile}
+            signature={signature}
+            firm={activeFirm}
+            layout={historyReceiptAction.layout}
+            copyLabelMode={receiptCopyLabelMode}
+            pageRef={historyReceiptPageRef}
           />
         </div>
       )}
@@ -1073,6 +2068,83 @@ function AppContent() {
         </div>
       )}
 
+      {pendingDuplicateConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4"
+        >
+          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl shadow-xl p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Duplicate number detected</h3>
+              <p className="text-xs text-slate-600 mt-1">
+                A {pendingDuplicateConfirm.kind} numbered{' '}
+                <strong className="font-mono">{pendingDuplicateConfirm.number}</strong> already
+                exists in {activeFirm.name}. Save with this duplicate number anyway?
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDuplicateConfirm(null)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+              >
+                Change Number
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const kind = pendingDuplicateConfirm.kind;
+                  setPendingDuplicateConfirm(null);
+                  if (kind === 'receipt') {
+                    void performSaveReceipt();
+                  } else {
+                    void performSaveBill();
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 rounded-md hover:bg-amber-700 cursor-pointer"
+              >
+                Save Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingSwitchFirmId && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4"
+        >
+          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl shadow-xl p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Unsaved changes</h3>
+              <p className="text-xs text-slate-600 mt-1">
+                Your current bill draft for <strong>{activeFirm.name}</strong> has unsaved edits.
+                Discard them and switch firms?
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingSwitchFirmId(null)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={confirmPendingFirmSwitch}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-md hover:bg-red-700 cursor-pointer"
+              >
+                Discard &amp; Switch
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div
           role="status"
@@ -1081,8 +2153,13 @@ function AppContent() {
               ? 'bg-red-50 border-red-200 text-red-800'
               : toast.tone === 'info'
               ? 'bg-white border-slate-200 text-slate-800'
-              : 'bg-[#0F2D5E] border-[#0F2D5E] text-white'
+              : 'text-white border-transparent'
           }`}
+          style={
+            toast.tone === 'success'
+              ? { backgroundColor: activeFirm.accentHex, borderColor: activeFirm.accentHex }
+              : undefined
+          }
         >
           {toast.tone === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
           <span className="break-words">{toast.message}</span>

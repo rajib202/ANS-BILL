@@ -28,15 +28,21 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
-    // Strict allowlist enforced at database layer: ONLY the two verified Google accounts may access anything.
+    // Strict allowlist enforced at database layer: ONLY the four verified Google accounts may access the 4-firm suite.
     function isAuthorizedMember() {
       return isSignedIn()
         && request.auth.token.email_verified == true
         && request.auth.token.email is string
         && userEmailLower() in [
           'assamnetsolutions@gmail.com',
-          'rajibhussaindbr@gmail.com'
+          'rajibhussaindbr@gmail.com',
+          'aquapets.dbr@gmail.com',
+          'prokritsolutions@gmail.com'
         ];
+    }
+
+    function isValidWorkspaceId(wsId) {
+      return wsId in ['primary', 'aqua-pets', 'dcg', 'prokrit'];
     }
 
     function isBoundedString(val, minLen, maxLen) {
@@ -48,15 +54,24 @@ service cloud.firestore {
     }
 
     function isValidTemplateId(val) {
-      return val in ['original', 'slate-indigo', 'emerald-teal', 'charcoal-gold', 'crimson-navy'];
+      return val in [
+        'original',
+        'slate-indigo',
+        'emerald-teal',
+        'charcoal-gold',
+        'crimson-navy',
+        'aquatic-wave',
+        'carbon-motorsport',
+        'prokrit-emerald'
+      ];
     }
 
     function isValidLogoId(val) {
-      return val in ['original', 'apex-prism', 'nexus-hex', 'emerald-signal', 'charcoal-orbit', 'crimson-bolt', 'monolith-cube'];
+      return val in ['original', 'apex-prism', 'aqua-pets', 'dcg', 'prokrit'];
     }
 
     // ---- Entity Validators ----
-    function isValidWorkspaceProfile(data) {
+    function isValidWorkspaceProfile(data, workspaceId) {
       return data.keys().hasAll([
           'ownerId', 'workspaceId', 'templateId', 'businessName', 'businessLine1',
           'businessLine2', 'tagline', 'proprietor', 'address', 'phone', 'email',
@@ -78,7 +93,8 @@ service cloud.firestore {
           'defaultShowUpiQr', 'updatedByEmail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.workspaceId == 'primary'
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
         && isValidTemplateId(data.templateId)
         && (!('logoId' in data) || isValidLogoId(data.logoId))
         && isBoundedString(data.businessName, 1, 100)
@@ -118,11 +134,12 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceSignature(data) {
+    function isValidWorkspaceSignature(data, workspaceId) {
       return data.keys().hasAll(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
         && isValidId(data.ownerId)
-        && data.workspaceId == 'primary'
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
         && isBoundedString(data.dataUrl, 1, 95000)
         && data.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
         && isBoundedString(data.fileName, 0, 120)
@@ -131,7 +148,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceBill(data) {
+    function isValidWorkspaceBill(data, workspaceId) {
       return data.keys().hasAll([
           'ownerId', 'workspaceId', 'templateId', 'billNumber', 'billDate',
           'docTitle', 'customerName', 'customerGstin', 'currencySymbol', 'items',
@@ -143,7 +160,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'workspaceId', 'templateId', 'billNumber', 'billDate',
-          'docTitle', 'customerName', 'customerPhone', 'customerGstin',
+          'docTitle', 'docType', 'validUntil', 'quoteStatus', 'showHsn',
+          'customerName', 'customerPhone', 'customerGstin',
           'currencySymbol', 'items', 'subtotal', 'discountEnabled',
           'discountType', 'discountValue', 'discountAmount', 'gstEnabled',
           'gstMode', 'gstRate', 'gstAmount', 'roundOff', 'grandTotal',
@@ -152,11 +170,16 @@ service cloud.firestore {
           'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.workspaceId == 'primary'
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
         && isValidTemplateId(data.templateId)
         && isBoundedString(data.billNumber, 1, 40)
         && isBoundedString(data.billDate, 1, 20)
         && isBoundedString(data.docTitle, 1, 40)
+        && (!('docType' in data) || data.docType in ['bill', 'quote'])
+        && (!('validUntil' in data) || isBoundedString(data.validUntil, 0, 20))
+        && (!('quoteStatus' in data) || data.quoteStatus in ['draft', 'sent', 'accepted'])
+        && (!('showHsn' in data) || data.showHsn is bool)
         && isBoundedString(data.customerName, 0, 300)
         && (!('customerPhone' in data) || isBoundedString(data.customerPhone, 0, 30))
         && isBoundedString(data.customerGstin, 0, 30)
@@ -165,9 +188,10 @@ service cloud.firestore {
         && data.items.size() <= 100
         && (data.items.size() == 0 || (
           data.items[0] is map
-          && data.items[0].keys().hasOnly(['id', 'description', 'qty', 'rate', 'amount'])
+          && data.items[0].keys().hasOnly(['id', 'description', 'hsnCode', 'qty', 'rate', 'amount'])
           && isBoundedString(data.items[0].id, 1, 64)
           && isBoundedString(data.items[0].description, 0, 300)
+          && (!('hsnCode' in data.items[0]) || isBoundedString(data.items[0].hsnCode, 0, 20))
           && isBoundedString(data.items[0].qty, 0, 20)
           && isBoundedString(data.items[0].rate, 0, 20)
           && isNonNegNumber(data.items[0].amount, 1000000000)
@@ -198,7 +222,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceCustomer(data) {
+    function isValidWorkspaceCustomer(data, workspaceId) {
       return data.keys().hasAll([
           'ownerId', 'workspaceId', 'name', 'phone', 'gstin',
           'updatedByEmail', 'createdAt', 'updatedAt'
@@ -208,7 +232,8 @@ service cloud.firestore {
           'updatedByEmail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.workspaceId == 'primary'
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
         && isBoundedString(data.name, 1, 300)
         && isBoundedString(data.phone, 0, 30)
         && isBoundedString(data.gstin, 0, 30)
@@ -218,7 +243,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidWorkspacePreset(data) {
+    function isValidWorkspacePreset(data, workspaceId) {
       return data.keys().hasAll([
           'ownerId', 'workspaceId', 'description', 'defaultQty', 'defaultRate',
           'updatedByEmail', 'createdAt', 'updatedAt'
@@ -228,7 +253,8 @@ service cloud.firestore {
           'updatedByEmail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.workspaceId == 'primary'
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
         && isBoundedString(data.description, 1, 300)
         && isBoundedString(data.defaultQty, 0, 20)
         && isBoundedString(data.defaultRate, 0, 20)
@@ -238,23 +264,69 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // ---- Shared Authorized Workspace: Settings Profile ----
+    function isValidWorkspaceReceipt(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'templateId', 'receiptNumber', 'receiptDate',
+          'currencySymbol', 'receivedFrom', 'customerPhone', 'customerGstin',
+          'amountReceived', 'amountInWords', 'paymentMode', 'referenceNo',
+          'instrumentDate', 'paymentFor', 'notes', 'linkedBillId',
+          'linkedBillNumber', 'linkedBillTotal', 'balanceAfterPayment',
+          'showStamp', 'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'templateId', 'receiptNumber', 'receiptDate',
+          'currencySymbol', 'receivedFrom', 'customerPhone', 'customerGstin',
+          'amountReceived', 'amountInWords', 'paymentMode', 'referenceNo',
+          'instrumentDate', 'paymentFor', 'notes', 'linkedBillId',
+          'linkedBillNumber', 'linkedBillTotal', 'balanceAfterPayment',
+          'showStamp', 'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
+        && isValidTemplateId(data.templateId)
+        && isBoundedString(data.receiptNumber, 1, 40)
+        && isBoundedString(data.receiptDate, 1, 20)
+        && isBoundedString(data.currencySymbol, 1, 5)
+        && isBoundedString(data.receivedFrom, 1, 300)
+        && isBoundedString(data.customerPhone, 0, 30)
+        && isBoundedString(data.customerGstin, 0, 30)
+        && isNonNegNumber(data.amountReceived, 1000000000)
+        && isBoundedString(data.amountInWords, 0, 300)
+        && data.paymentMode in ['cash', 'upi', 'bank_transfer', 'cheque', 'card']
+        && isBoundedString(data.referenceNo, 0, 80)
+        && isBoundedString(data.instrumentDate, 0, 20)
+        && isBoundedString(data.paymentFor, 0, 240)
+        && isBoundedString(data.notes, 0, 240)
+        && isBoundedString(data.linkedBillId, 0, 128)
+        && isBoundedString(data.linkedBillNumber, 0, 40)
+        && isNonNegNumber(data.linkedBillTotal, 1000000000)
+        && isNonNegNumber(data.balanceAfterPayment, 1000000000)
+        && data.showStamp is bool
+        && isBoundedString(data.createdByEmail, 1, 120)
+        && isBoundedString(data.updatedByEmail, 1, 120)
+        && data.updatedByEmail.lower() == userEmailLower()
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Scoped Firm Workspace: Settings Profile ----
     match /workspaces/{workspaceId}/settings/{docId} {
-      allow get: if isAuthorizedMember() && workspaceId == 'primary' && docId == 'profile';
+      allow get: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && docId == 'profile';
       allow list: if false;
 
       allow create: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && docId == 'profile'
-        && isValidWorkspaceProfile(incoming())
+        && isValidWorkspaceProfile(incoming(), workspaceId)
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && docId == 'profile'
-        && isValidWorkspaceProfile(incoming())
+        && isValidWorkspaceProfile(incoming(), workspaceId)
         && incoming().ownerId == existing().ownerId
         && incoming().workspaceId == existing().workspaceId
         && incoming().createdAt == existing().createdAt
@@ -277,48 +349,48 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ---- Shared Authorized Workspace: Signature / Stamp Asset ----
+    // ---- Scoped Firm Workspace: Signature / Stamp Asset ----
     match /workspaces/{workspaceId}/assets/{assetId} {
-      allow get: if isAuthorizedMember() && workspaceId == 'primary' && assetId == 'signature';
+      allow get: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && assetId == 'signature';
       allow list: if false;
 
       allow create: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && assetId == 'signature'
-        && isValidWorkspaceSignature(incoming())
+        && isValidWorkspaceSignature(incoming(), workspaceId)
         && incoming().ownerId == request.auth.uid
         && incoming().updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && assetId == 'signature'
-        && isValidWorkspaceSignature(incoming())
+        && isValidWorkspaceSignature(incoming(), workspaceId)
         && incoming().ownerId == existing().ownerId
         && incoming().workspaceId == existing().workspaceId
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'fileName', 'updatedByEmail', 'updatedAt']);
 
-      allow delete: if isAuthorizedMember() && workspaceId == 'primary' && assetId == 'signature';
+      allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && assetId == 'signature';
     }
 
-    // ---- Shared Authorized Workspace: Bills Collection ----
+    // ---- Scoped Firm Workspace: Bills Collection ----
     match /workspaces/{workspaceId}/bills/{billId} {
-      allow get: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(billId);
-      allow list: if isAuthorizedMember() && workspaceId == 'primary' && resource.data.workspaceId == 'primary';
+      allow get: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(billId);
+      allow list: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && resource.data.workspaceId == workspaceId;
 
       allow create: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && isValidId(billId)
-        && isValidWorkspaceBill(incoming())
+        && isValidWorkspaceBill(incoming(), workspaceId)
         && incoming().ownerId == request.auth.uid
         && incoming().createdByEmail.lower() == userEmailLower()
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && isValidId(billId)
-        && isValidWorkspaceBill(incoming())
+        && isValidWorkspaceBill(incoming(), workspaceId)
         && incoming().ownerId == existing().ownerId
         && incoming().workspaceId == existing().workspaceId
         && incoming().createdByEmail == existing().createdByEmail
@@ -326,7 +398,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'templateId', 'billNumber', 'billDate', 'docTitle', 'customerName',
+            'templateId', 'billNumber', 'billDate', 'docTitle', 'docType',
+            'validUntil', 'quoteStatus', 'showHsn', 'customerName',
             'customerPhone', 'customerGstin', 'currencySymbol', 'items', 'subtotal',
             'discountEnabled', 'discountType', 'discountValue', 'discountAmount',
             'gstEnabled', 'gstMode', 'gstRate', 'gstAmount', 'roundOff',
@@ -338,28 +411,32 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'paymentStatus', 'paidAmount', 'updatedByEmail', 'updatedAt'
           ])
+          ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'quoteStatus', 'updatedByEmail', 'updatedAt'
+          ])
         );
 
-      allow delete: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(billId);
+      allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(billId);
     }
 
-    // ---- Shared Authorized Workspace: Saved Customers Directory ----
+    // ---- Scoped Firm Workspace: Saved Customers Directory ----
     match /workspaces/{workspaceId}/customers/{customerId} {
-      allow get: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(customerId);
-      allow list: if isAuthorizedMember() && workspaceId == 'primary' && resource.data.workspaceId == 'primary';
+      allow get: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(customerId);
+      allow list: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && resource.data.workspaceId == workspaceId;
 
       allow create: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && isValidId(customerId)
-        && isValidWorkspaceCustomer(incoming())
+        && isValidWorkspaceCustomer(incoming(), workspaceId)
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && isValidId(customerId)
-        && isValidWorkspaceCustomer(incoming())
+        && isValidWorkspaceCustomer(incoming(), workspaceId)
         && incoming().ownerId == existing().ownerId
         && incoming().workspaceId == existing().workspaceId
         && incoming().createdAt == existing().createdAt
@@ -368,26 +445,26 @@ service cloud.firestore {
           'name', 'phone', 'gstin', 'updatedByEmail', 'updatedAt'
         ]);
 
-      allow delete: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(customerId);
+      allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(customerId);
     }
 
-    // ---- Shared Authorized Workspace: Service Item Presets ----
+    // ---- Scoped Firm Workspace: Service Item Presets ----
     match /workspaces/{workspaceId}/presets/{presetId} {
-      allow get: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(presetId);
-      allow list: if isAuthorizedMember() && workspaceId == 'primary' && resource.data.workspaceId == 'primary';
+      allow get: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(presetId);
+      allow list: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && resource.data.workspaceId == workspaceId;
 
       allow create: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && isValidId(presetId)
-        && isValidWorkspacePreset(incoming())
+        && isValidWorkspacePreset(incoming(), workspaceId)
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
-        && workspaceId == 'primary'
+        && isValidWorkspaceId(workspaceId)
         && isValidId(presetId)
-        && isValidWorkspacePreset(incoming())
+        && isValidWorkspacePreset(incoming(), workspaceId)
         && incoming().ownerId == existing().ownerId
         && incoming().workspaceId == existing().workspaceId
         && incoming().createdAt == existing().createdAt
@@ -396,10 +473,45 @@ service cloud.firestore {
           'description', 'defaultQty', 'defaultRate', 'updatedByEmail', 'updatedAt'
         ]);
 
-      allow delete: if isAuthorizedMember() && workspaceId == 'primary' && isValidId(presetId);
+      allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(presetId);
     }
 
-    // ---- Read-Only Legacy Per-User Access (one-time migration only, strictly allowlisted) ----
+    // ---- Scoped Firm Workspace: Payment Receipts Collection (1/3 A4) ----
+    match /workspaces/{workspaceId}/receipts/{receiptId} {
+      allow get: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(receiptId);
+      allow list: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && resource.data.workspaceId == workspaceId;
+
+      allow create: if isAuthorizedMember()
+        && isValidWorkspaceId(workspaceId)
+        && isValidId(receiptId)
+        && isValidWorkspaceReceipt(incoming(), workspaceId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdByEmail.lower() == userEmailLower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedMember()
+        && isValidWorkspaceId(workspaceId)
+        && isValidId(receiptId)
+        && isValidWorkspaceReceipt(incoming(), workspaceId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'templateId', 'receiptNumber', 'receiptDate', 'currencySymbol',
+          'receivedFrom', 'customerPhone', 'customerGstin', 'amountReceived',
+          'amountInWords', 'paymentMode', 'referenceNo', 'instrumentDate',
+          'paymentFor', 'notes', 'linkedBillId', 'linkedBillNumber',
+          'linkedBillTotal', 'balanceAfterPayment', 'showStamp',
+          'updatedByEmail', 'updatedAt'
+        ]);
+
+      allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(receiptId);
+    }
+
+    // ---- Read-Only Legacy Per-User Access (Assam Net Solutions migration only) ----
     match /users/{uid}/settings/{docId} {
       allow get: if isAuthorizedMember() && request.auth.uid == uid && isValidId(uid) && docId == 'profile';
       allow list, write: if false;

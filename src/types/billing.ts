@@ -1,26 +1,32 @@
+import { FirmWorkspaceId } from '../lib/authAllowlist';
+
 export type GstMode = 'CGST_SGST' | 'IGST';
 export type DiscountType = 'flat' | 'percent';
 export type PaymentStatus = 'paid' | 'unpaid' | 'partial';
-export type AppTab = 'editor' | 'history' | 'settings';
+export type DocType = 'bill' | 'quote';
+export type QuoteStatus = 'draft' | 'sent' | 'accepted';
+export type AppTab = 'editor' | 'receipts' | 'history' | 'ledger' | 'settings';
+export type PaymentMode = 'cash' | 'upi' | 'bank_transfer' | 'cheque' | 'card';
+export type ReceiptPrintLayout = 'single-top' | 'three-up';
+export type ReceiptCopyLabelMode = 'copy-labels' | 'identical';
 export type BillTemplateId =
   | 'original'
   | 'slate-indigo'
   | 'emerald-teal'
   | 'charcoal-gold'
-  | 'crimson-navy';
+  | 'crimson-navy'
+  | 'aquatic-wave'
+  | 'carbon-motorsport'
+  | 'prokrit-emerald';
 
-export type LogoId =
-  | 'original'
-  | 'apex-prism'
-  | 'nexus-hex'
-  | 'emerald-signal'
-  | 'charcoal-orbit'
-  | 'crimson-bolt'
-  | 'monolith-cube';
+export type LogoId = 'original' | 'apex-prism' | 'aqua-pets' | 'dcg' | 'prokrit';
+
+export type { FirmWorkspaceId };
 
 export interface BillLineItem {
   id: string;
   description: string;
+  hsnCode?: string;
   qty: string;
   rate: string;
   amount: number;
@@ -96,6 +102,10 @@ export interface BillDraft {
   billNumber: string;
   billDate: string;
   docTitle: string;
+  docType?: DocType;
+  validUntil?: string;
+  quoteStatus?: QuoteStatus;
+  showHsn?: boolean;
   customerName: string;
   customerPhone: string;
   customerGstin: string;
@@ -148,4 +158,42 @@ export interface BillTotals {
   grandTotal: number;
   amountInWords: string;
   hasAnyNumericValue: boolean;
+}
+
+export interface ReceiptDraft {
+  id?: string;
+  templateId?: BillTemplateId;
+  receiptNumber: string;
+  receiptDate: string;
+  currencySymbol: string;
+  receivedFrom: string;
+  customerPhone: string;
+  customerGstin: string;
+  amountReceived: number;
+  amountInWords: string;
+  paymentMode: PaymentMode;
+  referenceNo: string;
+  instrumentDate: string;
+  paymentFor: string;
+  notes: string;
+  linkedBillId: string;
+  linkedBillNumber: string;
+  linkedBillTotal: number;
+  balanceAfterPayment: number;
+  showStamp: boolean;
+  createdByEmail?: string;
+  updatedByEmail?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface SavedReceipt extends ReceiptDraft {
+  id: string;
+  ownerId: string;
+  workspaceId: FirmWorkspaceId;
+  templateId: BillTemplateId;
+  createdByEmail: string;
+  updatedByEmail: string;
+  createdAtMs: number;
+  updatedAtMs: number;
 }

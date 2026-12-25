@@ -1,22 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
+  FileSpreadsheet,
   FileText,
   PencilLine,
   Plus,
+  Receipt,
   Search,
   Share2,
   Trash2,
 } from 'lucide-react';
-import { PaymentStatus, SavedBill } from '../types/billing';
+import { PaymentStatus, QuoteStatus, SavedBill } from '../types/billing';
 import { formatCurrency, formatDisplayDate } from '../lib/billingMath';
+import { exportBillsToCsv } from '../lib/csvExport';
 import { getThemeMeta } from '../lib/defaults';
+import { SwipeCarousel } from './SwipeCarousel';
 
 interface BillHistoryViewProps {
   bills: SavedBill[];
+  firmPrefix?: string;
   isLoading: boolean;
   onOpenBill: (bill: SavedBill) => void;
   onDuplicateBill: (bill: SavedBill) => void;
@@ -27,7 +33,10 @@ interface BillHistoryViewProps {
     status: PaymentStatus,
     paidAmount: number
   ) => Promise<void>;
+  onUpdateQuoteStatus: (billId: string, status: QuoteStatus) => Promise<void>;
+  onConvertQuoteToBill: (quote: SavedBill) => void;
   onDeleteBill: (billId: string) => Promise<void>;
+  onMakeReceipt: (bill: SavedBill) => void;
   onCreateNew: () => void;
 }
 
@@ -67,19 +76,29 @@ const STATUS_STYLE: Record<PaymentStatus, string> = {
   unpaid: 'bg-rose-50 text-rose-800 border-rose-200',
 };
 
+const QUOTE_STATUS_STYLE: Record<QuoteStatus, string> = {
+  draft: 'bg-slate-100 text-slate-700 border-slate-200',
+  sent: 'bg-sky-50 text-sky-800 border-sky-200',
+  accepted: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+};
+
 export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
   bills,
+  firmPrefix = 'BILL',
   isLoading,
   onOpenBill,
   onDuplicateBill,
   onExportBillPdf,
   onShareBillWhatsApp,
   onUpdatePaymentStatus,
+  onUpdateQuoteStatus,
+  onConvertQuoteToBill,
   onDeleteBill,
+  onMakeReceipt,
   onCreateNew,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | 'gst' | 'memo'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'bill' | 'quote' | 'memo' | 'gst'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | PaymentStatus>('all');
   const [monthFilterMode, setMonthFilterMode] = useState<'month' | 'all'>('month');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
@@ -100,13 +119,20 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
   const summary = useMemo(() => {
     let billed = 0;
     let collected = 0;
+    let billCount = 0;
+    let quoteCount = 0;
     let paidCount = 0;
     let pendingCount = 0;
     for (const bill of monthBills) {
+      if (bill.docType === 'quote') {
+        quoteCount += 1;
+        continue;
+      }
       const total = bill.grandTotal || 0;
       const got = getCollectedAmount(bill);
       billed += total;
       collected += got;
+      billCount += 1;
       if ((bill.paymentStatus || 'unpaid') === 'paid') {
         paidCount += 1;
       } else {
@@ -117,7 +143,8 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
       billed,
       collected,
       pending: Math.max(0, billed - collected),
-      count: monthBills.length,
+      count: billCount,
+      quoteCount,
       paidCount,
       pendingCount,
     };
@@ -126,10 +153,15 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return monthBills.filter((bill) => {
-      if (typeFilter === 'gst' && !bill.gstEnabled) return false;
-      if (typeFilter === 'memo' && bill.gstEnabled) return false;
+      const isQuote = bill.docType === 'quote';
+      if (typeFilter === 'quote' && !isQuote) return false;
+      if (typeFilter === 'bill' && isQuote) return false;
+      if (typeFilter === 'gst' && (isQuote || !bill.gstEnabled)) return false;
+      if (typeFilter === 'memo' && (isQuote || bill.gstEnabled)) return false;
       const st: PaymentStatus = bill.paymentStatus || 'unpaid';
-      if (statusFilter !== 'all' && st !== statusFilter) return false;
+      if (statusFilter !== 'all') {
+        if (isQuote || st !== statusFilter) return false;
+      }
       if (!q) return true;
       return (
         bill.billNumber.toLowerCase().includes(q) ||
@@ -141,6 +173,21 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
       );
     });
   }, [monthBills, searchQuery, typeFilter, statusFilter]);
+
+  const handleQuoteStatusChange = async (billId: string, nextStatus: QuoteStatus) => {
+    setUpdatingStatusId(billId);
+    try {
+      await onUpdateQuoteStatus(billId, nextStatus);
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (filtered.length === 0) return;
+    const suffix = monthFilterMode === 'month' ? selectedMonth : 'all-months';
+    exportBillsToCsv(filtered, `${firmPrefix}-bills-${suffix}`);
+  };
 
   const handleConfirmDelete = async (id: string) => {
     setDeletingId(id);
@@ -191,12 +238,24 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
           <p className="text-sm text-slate-500 mt-1 tabular-nums">
             {monthFilterMode === 'month' ? formatMonthLabel(selectedMonth) : 'All Months'}
             <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
-            {filtered.length} {filtered.length === 1 ? 'bill shown' : 'bills shown'}
+            {filtered.length} {filtered.length === 1 ? 'record shown' : 'records shown'}
+            {bills.length >= 500 && (
+              <>
+                <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
+                <span className="text-amber-700 font-medium">Showing latest 500 records</span>
+              </>
+            )}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5">
+        <SwipeCarousel
+          className="min-w-0"
+          contentClassName="flex items-center gap-2 min-w-max"
+          fadeColor="#f4f7fa"
+          fadeWidth={20}
+          ariaLabel="History actions"
+        >
+          <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -233,13 +292,24 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
 
           <button
             type="button"
+            onClick={handleExportCsv}
+            disabled={filtered.length === 0}
+            title="Export filtered rows to CSV for Excel"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            Export CSV
+          </button>
+
+          <button
+            type="button"
             onClick={onCreateNew}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#0F2D5E] rounded-lg hover:bg-[#15538E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             New Bill
           </button>
-        </div>
+        </SwipeCarousel>
       </div>
 
       {/* Monthly Revenue Summary Cards */}
@@ -269,6 +339,7 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
           </div>
           <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
             {summary.paidCount} paid · {summary.pendingCount} pending
+            {summary.quoteCount > 0 ? ` · ${summary.quoteCount} ${summary.quoteCount === 1 ? 'quote' : 'quotes'}` : ''}
           </div>
         </div>
       </div>
@@ -286,8 +357,14 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+        <SwipeCarousel
+          className="min-w-0"
+          contentClassName="flex items-center gap-2 min-w-max"
+          fadeColor="#f4f7fa"
+          fadeWidth={24}
+          ariaLabel="Bill history filters"
+        >
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg shrink-0">
             {(
               [
                 { id: 'all', label: 'All Status' },
@@ -300,7 +377,7 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   statusFilter === tab.id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -311,10 +388,12 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
             ))}
           </div>
 
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg shrink-0">
             {(
               [
                 { id: 'all', label: 'All' },
+                { id: 'bill', label: 'Bills' },
+                { id: 'quote', label: 'Quotes' },
                 { id: 'memo', label: 'Cash Memo' },
                 { id: 'gst', label: 'GST' },
               ] as const
@@ -322,8 +401,11 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setTypeFilter(tab.id)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                onClick={() => {
+                  setTypeFilter(tab.id);
+                  if (tab.id === 'quote') setStatusFilter('all');
+                }}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   typeFilter === tab.id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -333,7 +415,7 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
               </button>
             ))}
           </div>
-        </div>
+        </SwipeCarousel>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -391,17 +473,25 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
             <div className="md:hidden divide-y divide-slate-100">
               {filtered.map((bill) => {
                 const isConfirming = confirmDeleteId === bill.id;
+                const isQuote = bill.docType === 'quote';
                 const status: PaymentStatus = bill.paymentStatus || 'unpaid';
+                const qStatus: QuoteStatus = bill.quoteStatus || 'draft';
                 const meta = getThemeMeta(bill.templateId);
                 return (
                   <div key={bill.id} className="p-4 space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="font-mono text-sm font-bold text-[#0F2D5E] tabular-nums">
-                          {bill.billNumber}
+                        <div className="font-mono text-sm font-bold text-[#0F2D5E] tabular-nums flex items-center gap-2">
+                          <span>{bill.billNumber}</span>
+                          {isQuote && (
+                            <span className="text-[10px] font-sans font-semibold uppercase tracking-wider text-sky-800">
+                              Quote
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
                           {formatDisplayDate(bill.billDate)} · {bill.docTitle}
+                          {isQuote && bill.validUntil ? ` · Valid till ${formatDisplayDate(bill.validUntil)}` : ''}
                           {bill.pageCount > 1 ? ` · ${bill.pageCount}p` : ''}
                         </div>
                       </div>
@@ -409,7 +499,7 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                         <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
                           {formatCurrency(bill.grandTotal, bill.currencySymbol || '₹')}
                         </div>
-                        {status === 'partial' && (
+                        {!isQuote && status === 'partial' && (
                           <div className="text-[11px] font-mono text-amber-700 tabular-nums">
                             Paid {formatCurrency(bill.paidAmount || 0, bill.currencySymbol || '₹')}
                           </div>
@@ -424,19 +514,35 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
-                      <select
-                        value={status}
-                        disabled={updatingStatusId === bill.id}
-                        onChange={(e) =>
-                          handleStatusChange(bill, e.target.value as PaymentStatus)
-                        }
-                        aria-label={`Payment status for ${bill.billNumber}`}
-                        className={`text-xs font-semibold px-2 py-1 rounded border cursor-pointer focus:outline-none ${STATUS_STYLE[status]}`}
-                      >
-                        <option value="unpaid">Unpaid</option>
-                        <option value="partial">Partial</option>
-                        <option value="paid">Paid</option>
-                      </select>
+                      {isQuote ? (
+                        <select
+                          value={qStatus}
+                          disabled={updatingStatusId === bill.id}
+                          onChange={(e) =>
+                            handleQuoteStatusChange(bill.id, e.target.value as QuoteStatus)
+                          }
+                          aria-label={`Quote status for ${bill.billNumber}`}
+                          className={`text-xs font-semibold px-2 py-1 rounded border cursor-pointer focus:outline-none ${QUOTE_STATUS_STYLE[qStatus]}`}
+                        >
+                          <option value="draft">Draft</option>
+                          <option value="sent">Sent</option>
+                          <option value="accepted">Accepted</option>
+                        </select>
+                      ) : (
+                        <select
+                          value={status}
+                          disabled={updatingStatusId === bill.id}
+                          onChange={(e) =>
+                            handleStatusChange(bill, e.target.value as PaymentStatus)
+                          }
+                          aria-label={`Payment status for ${bill.billNumber}`}
+                          className={`text-xs font-semibold px-2 py-1 rounded border cursor-pointer focus:outline-none ${STATUS_STYLE[status]}`}
+                        >
+                          <option value="unpaid">Unpaid</option>
+                          <option value="partial">Partial</option>
+                          <option value="paid">Paid</option>
+                        </select>
+                      )}
 
                       <span className="text-[11px] text-slate-500 truncate">
                         {meta.name}
@@ -473,7 +579,7 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                       </div>
                     )}
 
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                    <div className="pt-2 border-t border-slate-100">
                       {isConfirming ? (
                         <div className="flex items-center gap-2 w-full justify-end">
                           <span className="text-xs text-red-700 font-medium">Delete bill?</span>
@@ -494,20 +600,46 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                           </button>
                         </div>
                       ) : (
-                        <>
+                        <SwipeCarousel
+                          fadeColor="#ffffff"
+                          fadeWidth={20}
+                          contentClassName="flex items-center justify-end gap-2 min-w-max"
+                          ariaLabel="Bill actions"
+                        >
                           <button
                             type="button"
                             onClick={() => onOpenBill(bill)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F2D5E] bg-[#EFF6FC] rounded-md cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F2D5E] bg-[#EFF6FC] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <PencilLine className="w-3.5 h-3.5" />
                             Edit
                           </button>
+                          {isQuote ? (
+                            <button
+                              type="button"
+                              onClick={() => onConvertQuoteToBill(bill)}
+                              title="Convert quote to bill"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-sky-900 border border-sky-200 bg-sky-50 rounded-md hover:bg-sky-100 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <ArrowRightLeft className="w-3.5 h-3.5" />
+                              Convert
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onMakeReceipt(bill)}
+                              title="Make payment receipt"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-emerald-800 border border-emerald-200 bg-emerald-50 rounded-md hover:bg-emerald-100 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                              Receipt
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onShareBillWhatsApp(bill)}
                             title="Share via WhatsApp"
-                            className="p-1.5 text-emerald-700 border border-emerald-200 bg-emerald-50 rounded-md hover:bg-emerald-100 cursor-pointer"
+                            className="p-1.5 text-emerald-700 border border-emerald-200 bg-emerald-50 rounded-md hover:bg-emerald-100 shrink-0 cursor-pointer"
                           >
                             <Share2 className="w-3.5 h-3.5" />
                           </button>
@@ -515,7 +647,7 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                             type="button"
                             onClick={() => onDuplicateBill(bill)}
                             title="Duplicate"
-                            className="p-1.5 text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+                            className="p-1.5 text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50 shrink-0 cursor-pointer"
                           >
                             <Copy className="w-3.5 h-3.5" />
                           </button>
@@ -523,7 +655,7 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                             type="button"
                             onClick={() => onExportBillPdf(bill)}
                             title="Download PDF"
-                            className="p-1.5 text-[#1394CC] border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+                            className="p-1.5 text-[#1394CC] border border-slate-200 rounded-md hover:bg-slate-50 shrink-0 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
                           </button>
@@ -531,11 +663,11 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                             type="button"
                             onClick={() => setConfirmDeleteId(bill.id)}
                             title="Delete"
-                            className="p-1.5 text-red-600 border border-red-200 bg-red-50 rounded-md hover:bg-red-100 cursor-pointer"
+                            className="p-1.5 text-red-600 border border-red-200 bg-red-50 rounded-md hover:bg-red-100 shrink-0 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                        </>
+                        </SwipeCarousel>
                       )}
                     </div>
                   </div>
@@ -560,15 +692,27 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {filtered.map((bill) => {
                     const isConfirming = confirmDeleteId === bill.id;
+                    const isQuote = bill.docType === 'quote';
                     const status: PaymentStatus = bill.paymentStatus || 'unpaid';
+                    const qStatus: QuoteStatus = bill.quoteStatus || 'draft';
                     const meta = getThemeMeta(bill.templateId);
                     return (
                       <tr key={bill.id} className="hover:bg-[#F8FAFC] transition-colors">
                         <td className="px-4 py-3 font-mono font-semibold text-[#0F2D5E] whitespace-nowrap tabular-nums">
-                          {bill.billNumber}
+                          <div>{bill.billNumber}</div>
+                          {isQuote && (
+                            <div className="text-[10px] font-sans font-semibold uppercase tracking-wider text-sky-700 mt-0.5">
+                              Quote
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-slate-600 whitespace-nowrap tabular-nums">
-                          {formatDisplayDate(bill.billDate)}
+                          <div>{formatDisplayDate(bill.billDate)}</div>
+                          {isQuote && bill.validUntil && (
+                            <div className="text-[10.5px] text-slate-400 mt-0.5">
+                              Valid {formatDisplayDate(bill.validUntil)}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-slate-800 max-w-xs">
                           <div className="truncate">
@@ -590,7 +734,21 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                           <div className="text-[11px] text-slate-400 mt-0.5">{meta.name}</div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          {editingPartialId === bill.id ? (
+                          {isQuote ? (
+                            <select
+                              value={qStatus}
+                              disabled={updatingStatusId === bill.id}
+                              onChange={(e) =>
+                                handleQuoteStatusChange(bill.id, e.target.value as QuoteStatus)
+                              }
+                              aria-label={`Quote status for ${bill.billNumber}`}
+                              className={`text-xs font-semibold px-2 py-0.5 rounded border cursor-pointer focus:outline-none ${QUOTE_STATUS_STYLE[qStatus]}`}
+                            >
+                              <option value="draft">Draft</option>
+                              <option value="sent">Sent</option>
+                              <option value="accepted">Accepted</option>
+                            </select>
+                          ) : editingPartialId === bill.id ? (
                             <div className="inline-flex items-center gap-1">
                               <input
                                 type="number"
@@ -677,6 +835,26 @@ export const BillHistoryView: React.FC<BillHistoryViewProps> = ({
                               >
                                 <PencilLine className="w-4 h-4" />
                               </button>
+                              {isQuote ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onConvertQuoteToBill(bill)}
+                                  title="Convert Quote to Bill"
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-900 bg-sky-50 border border-sky-200 rounded hover:bg-sky-100 transition-colors cursor-pointer mr-0.5"
+                                >
+                                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                                  Convert
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => onMakeReceipt(bill)}
+                                  title="Make payment receipt"
+                                  className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                                >
+                                  <Receipt className="w-4 h-4" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => onShareBillWhatsApp(bill)}

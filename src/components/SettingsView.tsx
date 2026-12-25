@@ -1,22 +1,25 @@
 import React, { useRef, useState } from 'react';
 import { Check, LogOut, Plus, QrCode, RotateCcw, Save, ShieldCheck, Trash2, Upload, Users, Zap } from 'lucide-react';
-import { BillTemplateId, BusinessProfile, LogoId, SavedCustomer, ServicePreset, SignatureAsset } from '../types/billing';
+import { BillTemplateId, BusinessProfile, SavedCustomer, ServicePreset, SignatureAsset } from '../types/billing';
 import {
+  BILL_FY_START_SEQUENCE,
   BILL_THEMES,
-  BRAND_LOGOS,
-  DEFAULT_BUSINESS_PROFILE,
   DEFAULT_STAMP_URL,
-  formatBillNumber,
-  STARTER_SERVICE_PRESETS,
+  formatIndianFinancialYearLabel,
+  getIndianFinancialYearCode,
 } from '../lib/defaults';
+import { buildDefaultProfileForFirm, FirmConfig } from '../lib/firms';
 import { compressSignatureImage } from '../lib/imageUtils';
 import { MiniThemeThumbnail } from './BillThemeGraphics';
+import { SwipeCarousel } from './SwipeCarousel';
 
 interface SettingsViewProps {
   profile: BusinessProfile;
   signature: SignatureAsset | null;
   customers: SavedCustomer[];
   presets: ServicePreset[];
+  firm: FirmConfig;
+  nextBillNumberPreview: string;
   userEmail: string;
   onSignOut: () => void;
   onSaveProfile: (next: BusinessProfile) => Promise<void>;
@@ -34,6 +37,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   signature,
   customers,
   presets,
+  firm,
+  nextBillNumberPreview,
   userEmail,
   onSignOut,
   onSaveProfile,
@@ -56,12 +61,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newPreset, setNewPreset] = useState({ description: '', defaultQty: '1', defaultRate: '' });
   const [presetBusy, setPresetBusy] = useState(false);
 
+  const [isDeletingSig, setIsDeletingSig] = useState(false);
+
   const handleAddCustomer = async () => {
     if (!newCustomer.name.trim() || customerBusy) return;
     setCustomerBusy(true);
     try {
       await onSaveCustomer(newCustomer);
       setNewCustomer({ name: '', phone: '', gstin: '' });
+    } catch {
+      // Toast already displayed by parent; keep typed values so user can retry
     } finally {
       setCustomerBusy(false);
     }
@@ -73,6 +82,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       await onSavePreset(newPreset);
       setNewPreset({ description: '', defaultQty: '1', defaultRate: '' });
+    } catch {
+      // Toast already displayed by parent; keep typed values so user can retry
     } finally {
       setPresetBusy(false);
     }
@@ -82,11 +93,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (presetBusy) return;
     setPresetBusy(true);
     try {
-      for (const starter of STARTER_SERVICE_PRESETS) {
+      for (const starter of firm.starterPresets) {
         await onSavePreset(starter);
       }
+    } catch {
+      // Toast already displayed by parent
     } finally {
       setPresetBusy(false);
+    }
+  };
+
+  const handleDeleteSigClick = async () => {
+    if (isDeletingSig) return;
+    setUploadError(null);
+    setIsDeletingSig(true);
+    try {
+      await onDeleteSignature();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to restore default stamp.');
+    } finally {
+      setIsDeletingSig(false);
     }
   };
 
@@ -110,11 +136,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleResetDefaults = () => {
+    const baseProfile = buildDefaultProfileForFirm(firm.id);
     setForm({
-      ...DEFAULT_BUSINESS_PROFILE,
+      ...baseProfile,
       ownerId: form.ownerId,
-      nextBillNumber: form.nextBillNumber,
-      templateId: 'original',
+      logoId: firm.logoId,
+      billPrefix: firm.billPrefix,
+      padDigits: 3,
+      nextBillNumber: Math.max(BILL_FY_START_SEQUENCE, form.nextBillNumber || BILL_FY_START_SEQUENCE),
+      templateId: firm.defaultTemplateId,
     });
   };
 
@@ -136,43 +166,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const baseProfile = buildDefaultProfileForFirm(firm.id);
     const combinedName =
       form.businessName.trim() ||
       [form.businessLine1.trim(), form.businessLine2.trim()].filter(Boolean).join(' ') ||
-      'ASSAM NET SOLUTIONS';
+      firm.upperName;
     const isModifiedFromDefault =
-      form.businessLine1.trim() !== DEFAULT_BUSINESS_PROFILE.businessLine1 ||
-      form.businessLine2.trim() !== DEFAULT_BUSINESS_PROFILE.businessLine2 ||
-      form.tagline.trim() !== DEFAULT_BUSINESS_PROFILE.tagline ||
-      form.proprietor.trim() !== DEFAULT_BUSINESS_PROFILE.proprietor ||
-      form.address.trim() !== DEFAULT_BUSINESS_PROFILE.address ||
-      form.phone.trim() !== DEFAULT_BUSINESS_PROFILE.phone ||
-      form.email.trim() !== DEFAULT_BUSINESS_PROFILE.email ||
+      form.businessLine1.trim() !== baseProfile.businessLine1 ||
+      form.businessLine2.trim() !== baseProfile.businessLine2 ||
+      form.tagline.trim() !== baseProfile.tagline ||
+      form.proprietor.trim() !== baseProfile.proprietor ||
+      form.address.trim() !== baseProfile.address ||
+      form.phone.trim() !== baseProfile.phone ||
+      form.email.trim() !== baseProfile.email ||
       form.gstin.trim() !== '';
 
     await onSaveProfile({
       ...form,
+      logoId: firm.logoId,
+      billPrefix: firm.billPrefix,
+      padDigits: 3,
+      nextBillNumber: Math.max(BILL_FY_START_SEQUENCE, form.nextBillNumber || BILL_FY_START_SEQUENCE),
       businessName: combinedName,
       useCustomHeader: isModifiedFromDefault,
     });
   };
 
-  const previewBillNo = formatBillNumber(form.billPrefix, form.nextBillNumber, form.padDigits);
+  const currentFyCode = getIndianFinancialYearCode();
+  const currentFyLabel = formatIndianFinancialYearLabel(currentFyCode);
 
   return (
     <form onSubmit={handleSubmit} className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-6 sm:space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Business Settings</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            {firm.name} Settings
+          </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Shared across both authorized accounts and applied immediately to your A4 bills.
+            Scoped strictly to <strong>{firm.name}</strong> and applied immediately to your A4 bills.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <SwipeCarousel
+          className="min-w-0"
+          contentClassName="flex items-center gap-2 min-w-max"
+          fadeColor="#f4f7fa"
+          fadeWidth={20}
+          ariaLabel="Settings actions"
+        >
           <button
             type="button"
             onClick={handleResetDefaults}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset to Original
@@ -180,12 +224,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="submit"
             disabled={isSaving}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#0F2D5E] rounded-lg hover:bg-[#15538E] disabled:opacity-60 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white rounded-lg hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            style={{ backgroundColor: firm.accentHex }}
           >
             <Save className="w-4 h-4" />
             {isSaving ? 'Saving...' : 'Save Settings'}
           </button>
-        </div>
+        </SwipeCarousel>
       </div>
 
       {/* Bill Design Theme Selector */}
@@ -193,11 +238,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div>
           <h2 className="text-base font-semibold text-slate-900">Bill Design Theme</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            All five themes keep the exact same A4 layout, table columns, and print proportions—only the header, footer, graphics, and color scheme change.
+            All eight themes keep the exact same A4 layout, table columns, and print proportions—only the header, footer, graphics, and color scheme change for {firm.name}.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
           {BILL_THEMES.map((theme) => {
             const selected = form.templateId === theme.id;
             return (
@@ -207,14 +252,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => patch({ templateId: theme.id as BillTemplateId })}
                 className={`group text-left p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col gap-2 ${
                   selected
-                    ? 'border-[#0F2D5E] bg-[#EFF6FC]/60 ring-2 ring-[#0F2D5E]/15'
+                    ? 'bg-slate-50 ring-2'
                     : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
                 }`}
+                style={
+                  selected
+                    ? {
+                        borderColor: firm.accentHex,
+                        boxShadow: `0 0 0 2px ${firm.accentSoftBorder}`,
+                      }
+                    : undefined
+                }
               >
                 <div className="relative">
-                  <MiniThemeThumbnail templateId={theme.id} />
+                  <MiniThemeThumbnail templateId={theme.id} firm={firm} />
                   {selected && (
-                    <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#0F2D5E] text-white flex items-center justify-center shadow-sm">
+                    <span
+                      className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full text-white flex items-center justify-center shadow-sm"
+                      style={{ backgroundColor: firm.accentHex }}
+                    >
                       <Check className="w-3 h-3 stroke-[2.5]" />
                     </span>
                   )}
@@ -244,62 +300,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Brand Logo Picker */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">Brand Logo</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Choose from six modern transparent brand marks or keep your original emblem. Click <strong>Save Settings</strong> to apply across all five bill themes.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-          {BRAND_LOGOS.map((logo) => {
-            const activeLogo = (form.logoId || 'original') === logo.id;
-            return (
-              <button
-                key={logo.id}
-                type="button"
-                onClick={() => patch({ logoId: logo.id as LogoId })}
-                className={`relative text-left p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col items-center gap-2 ${
-                  activeLogo
-                    ? 'border-[#0F2D5E] bg-[#EFF6FC]/70 ring-2 ring-[#0F2D5E]/15'
-                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
-                }`}
-              >
-                {activeLogo && (
-                  <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[#0F2D5E] text-white flex items-center justify-center shadow-sm">
-                    <Check className="w-2.5 h-2.5 stroke-[3]" />
-                  </span>
-                )}
-                <div className="w-16 h-16 flex items-center justify-center bg-white rounded-lg border border-slate-100 p-1.5">
-                  <img
-                    src={logo.src}
-                    alt={logo.name}
-                    className="w-full h-full object-contain select-none"
-                    draggable={false}
-                  />
-                </div>
-                <div className="text-center min-w-0 w-full">
-                  <div className="text-[11px] font-semibold text-slate-900 leading-tight truncate">
-                    {logo.name}
-                  </div>
-                  <div className="text-[10px] text-slate-500 leading-tight mt-0.5 truncate">
-                    {logo.style}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
       {/* Business Identity */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
         <div>
           <h2 className="text-base font-semibold text-slate-900">Business Header Details</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            All five themes render Phone and Email on separate lines with dedicated icons. Changes apply cleanly across every theme.
+            All eight themes render Phone and Email on separate lines with dedicated icons. Changes apply cleanly across every theme for {firm.name}.
           </p>
         </div>
 
@@ -440,7 +446,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="pt-4 border-t border-slate-100 space-y-3">
           <div className="flex items-center gap-2">
-            <QrCode className="w-4 h-4 text-[#0F2D5E]" />
+            <QrCode className="w-4 h-4" style={{ color: firm.accentHex }} />
             <h3 className="text-sm font-semibold text-slate-900">UPI Payment QR Code</h3>
           </div>
           <p className="text-xs text-slate-500">
@@ -454,8 +460,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 maxLength={100}
                 value={form.upiId || ''}
                 onChange={(e) => patch({ upiId: e.target.value.trim() })}
-                placeholder="e.g. assamnetsolutions@okaxis"
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
+                placeholder={`e.g. ${firm.billPrefix.toLowerCase()}@okaxis`}
+                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-300"
               />
             </div>
             <div>
@@ -465,8 +471,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 maxLength={100}
                 value={form.upiName || ''}
                 onChange={(e) => patch({ upiName: e.target.value })}
-                placeholder="ASSAM NET SOLUTIONS"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
+                placeholder={firm.upperName}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-300"
               />
             </div>
           </div>
@@ -475,7 +481,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="checkbox"
               checked={Boolean(form.defaultShowUpiQr)}
               onChange={(e) => patch({ defaultShowUpiQr: e.target.checked })}
-              className="w-4 h-4 accent-[#0F2D5E]"
+              className="w-4 h-4"
+              style={{ accentColor: firm.accentHex }}
             />
             Show UPI QR code by default on new bills
           </label>
@@ -490,7 +497,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             type="button"
             onClick={addTerm}
             disabled={form.terms.length >= 8}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#0F2D5E] bg-[#EFF6FC] rounded hover:bg-[#E1EEF9] disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded hover:opacity-85 disabled:opacity-40 cursor-pointer"
+            style={{ color: firm.accentHex, backgroundColor: firm.accentSoftBg }}
           >
             <Plus className="w-3.5 h-3.5" />
             Add Line
@@ -528,47 +536,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-slate-900">Bill Numbering &amp; Defaults</h2>
           <span className="text-xs text-slate-500 font-mono tabular-nums">
-            Next: <strong className="text-[#0F2D5E]">{previewBillNo}</strong>
+            Next: <strong style={{ color: firm.accentHex }}>{nextBillNumberPreview}</strong>
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Prefix</label>
-            <input
-              type="text"
-              maxLength={20}
-              value={form.billPrefix}
-              onChange={(e) => patch({ billPrefix: e.target.value })}
-              placeholder="ANS-"
-              className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Next Sequence</label>
-            <input
-              type="number"
-              min={1}
-              max={99999999}
-              value={form.nextBillNumber}
-              onChange={(e) =>
-                patch({ nextBillNumber: Math.max(1, Math.floor(Number(e.target.value) || 1)) })
-              }
-              className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Zero Padding</label>
-            <select
-              value={String(form.padDigits)}
-              onChange={(e) => patch({ padDigits: Number(e.target.value) })}
-              className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
-            >
-              <option value="2">2 digits (01)</option>
-              <option value="3">3 digits (001)</option>
-              <option value="4">4 digits (0001)</option>
-              <option value="5">5 digits (00001)</option>
-            </select>
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-4 items-start">
+          <div className="p-3.5 bg-[#F8FAFC] border border-slate-200 rounded-lg space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-slate-700">Locked Format:</span>
+              <span className="font-mono font-bold tabular-nums" style={{ color: firm.accentHex }}>
+                {firm.billPrefix} + {currentFyCode} + {BILL_FY_START_SEQUENCE}
+              </span>
+              <span className="text-slate-500">(FY {currentFyLabel})</span>
+            </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Every bill is numbered strictly using the bill date&apos;s Indian Financial Year (April 1 to March 31) and automatically resets to <strong>{BILL_FY_START_SEQUENCE}</strong> every April 1.
+            </p>
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Currency</label>
@@ -588,17 +571,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div>
           <h2 className="text-base font-semibold text-slate-900">Authorized Signature / Stamp</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Your clean round <strong>Assam Net Solutions · Dibrugarh</strong> stamp with your blue-ink signature is active by default across all five themes. Upload any custom image below to replace it, or restore the default anytime.
+            {firm.hasDefaultStamp ? (
+              <>
+                Your official <strong>{firm.defaultStampLabel}</strong> for{' '}
+                <strong>{firm.name}</strong> is active by default across all themes. Upload any
+                custom image below to replace it, or restore the default anytime.
+              </>
+            ) : (
+              <>
+                No default stamp is assigned to <strong>{firm.name}</strong> yet. Upload your
+                firm&apos;s stamp or signature image below so it prints cleanly on every bill.
+              </>
+            )}
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
           <div className="space-y-3">
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F2D5E] bg-[#EFF6FC] border border-[#C6DCEF] rounded-md px-2.5 py-1">
+            <div
+              className="inline-flex items-center gap-1.5 text-xs font-medium border rounded-md px-2.5 py-1"
+              style={{
+                color: firm.accentHex,
+                backgroundColor: firm.accentSoftBg,
+                borderColor: firm.accentSoftBorder,
+              }}
+            >
               <span>
                 {signature?.dataUrl
                   ? `Active: Custom image (${signature.fileName || 'uploaded'})`
-                  : 'Active: Default Official Round Stamp & Signature'}
+                  : firm.hasDefaultStamp
+                  ? `Active: Default ${firm.defaultStampLabel}`
+                  : 'Active: Blank space for manual signature'}
               </span>
             </div>
 
@@ -607,7 +610,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="checkbox"
                 checked={removeWhiteBg}
                 onChange={(e) => setRemoveWhiteBg(e.target.checked)}
-                className="w-4 h-4 accent-[#0F2D5E]"
+                className="w-4 h-4 accent-slate-800"
               />
               Remove white paper background automatically
             </label>
@@ -620,31 +623,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="hidden"
             />
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <SwipeCarousel
+              className="min-w-0"
+              contentClassName="flex items-center gap-2 min-w-max"
+              fadeColor="#ffffff"
+              fadeWidth={20}
+              ariaLabel="Signature upload actions"
+            >
               <button
                 type="button"
                 disabled={isUploading}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-[#0F2D5E] bg-[#EFF6FC] border border-[#C6DCEF] rounded-lg hover:bg-[#E1EEF9] disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium border rounded-lg hover:opacity-85 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                style={{
+                  color: firm.accentHex,
+                  backgroundColor: firm.accentSoftBg,
+                  borderColor: firm.accentSoftBorder,
+                }}
               >
                 <Upload className="w-4 h-4" />
                 {isUploading
                   ? 'Processing...'
                   : signature?.dataUrl
                   ? 'Replace Custom Image'
-                  : 'Replace with Custom Image'}
+                  : firm.hasDefaultStamp
+                  ? 'Replace with Custom Image'
+                  : 'Upload Stamp / Signature'}
               </button>
               {signature?.dataUrl && (
                 <button
                   type="button"
-                  onClick={() => onDeleteSignature()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  disabled={isDeletingSig}
+                  onClick={handleDeleteSigClick}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  Restore Default Stamp
+                  {isDeletingSig
+                    ? 'Removing...'
+                    : firm.hasDefaultStamp
+                    ? 'Restore Default Stamp'
+                    : 'Remove Custom Image'}
                 </button>
               )}
-            </div>
+            </SwipeCarousel>
 
             {uploadError && <p className="text-xs text-red-600">{uploadError}</p>}
 
@@ -660,7 +681,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   max={240}
                   value={form.signatureWidth}
                   onChange={(e) => patch({ signatureWidth: Number(e.target.value) })}
-                  className="w-full accent-[#0F2D5E]"
+                  className="w-full accent-slate-800"
                 />
               </div>
               <div>
@@ -674,7 +695,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   max={30}
                   value={form.signatureOffsetY}
                   onChange={(e) => patch({ signatureOffsetY: Number(e.target.value) })}
-                  className="w-full accent-[#0F2D5E]"
+                  className="w-full accent-slate-800"
                 />
               </div>
             </div>
@@ -682,18 +703,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="border border-slate-200 rounded-lg bg-[#F8FAFC] p-5 flex flex-col items-center justify-between text-center min-h-[214px] gap-3">
             <div className="text-xs text-slate-800 whitespace-nowrap">
-              For <strong className="uppercase">{form.businessName || 'ASSAM NET SOLUTIONS'}</strong>
+              For <strong className="uppercase">{form.businessName || firm.upperName}</strong>
             </div>
             <div className="h-32 flex items-center justify-center w-full">
-              <img
-                src={signature?.dataUrl || DEFAULT_STAMP_URL}
-                alt={signature?.dataUrl ? 'Custom signature preview' : 'Default official stamp preview'}
-                className="object-contain max-h-32 mix-blend-multiply"
-                style={{
-                  width: `${Math.min(form.signatureWidth || 120, signature?.dataUrl ? 220 : 122)}px`,
-                  transform: `translateY(${form.signatureOffsetY || 0}px)`,
-                }}
-              />
+              {signature?.dataUrl || firm.hasDefaultStamp ? (
+                <img
+                  src={signature?.dataUrl || firm.defaultStampUrl || DEFAULT_STAMP_URL}
+                  alt={
+                    signature?.dataUrl
+                      ? 'Custom signature preview'
+                      : `${firm.name} official default stamp preview`
+                  }
+                  className="object-contain max-h-32 mix-blend-multiply"
+                  style={{
+                    width: `${
+                      signature?.dataUrl
+                        ? Math.min(form.signatureWidth || 120, 220)
+                        : form.signatureWidth === 120
+                        ? firm.defaultStampMaxWidth
+                        : Math.min(
+                            form.signatureWidth || firm.defaultStampMaxWidth,
+                            Math.max(firm.defaultStampMaxWidth, 220)
+                          )
+                    }px`,
+                    maxHeight: signature?.dataUrl ? '118px' : `${firm.defaultStampMaxHeight}px`,
+                    transform: `translateY(${form.signatureOffsetY || 0}px)`,
+                  }}
+                />
+              ) : (
+                <div className="px-4 py-6 border border-dashed border-slate-300 rounded-lg text-xs text-slate-400">
+                  No custom stamp or signature uploaded yet
+                </div>
+              )}
             </div>
             <div className="text-xs font-semibold text-slate-700 whitespace-nowrap">Authorized Signatory</div>
           </div>
@@ -705,11 +746,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2">
-              <Zap className="w-4 h-4 text-[#0F2D5E]" />
+              <Zap className="w-4 h-4" style={{ color: firm.accentHex }} />
               <h2 className="text-base font-semibold text-slate-900">Service Item Presets</h2>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Save common CCTV, Networking, Electrical, or Web services for one-tap insertion inside the bill editor.
+              Save common {firm.name} items and services ({firm.categoryLabel}) for one-tap insertion inside the bill editor.
             </p>
           </div>
           {presets.length === 0 && (
@@ -717,7 +758,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               disabled={presetBusy}
               onClick={handleSeedStarters}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F2D5E] bg-[#EFF6FC] border border-[#C6DCEF] rounded-lg hover:bg-[#E1EEF9] disabled:opacity-50 whitespace-nowrap self-start cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-lg hover:opacity-85 disabled:opacity-50 whitespace-nowrap self-start cursor-pointer"
+              style={{
+                color: firm.accentHex,
+                backgroundColor: firm.accentSoftBg,
+                borderColor: firm.accentSoftBorder,
+              }}
             >
               <Plus className="w-3.5 h-3.5" />
               Load Starter Presets
@@ -731,8 +777,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             maxLength={300}
             value={newPreset.description}
             onChange={(e) => setNewPreset((p) => ({ ...p, description: e.target.value }))}
-            placeholder="Service description (e.g. 4CH CCTV Setup)"
-            className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
+            placeholder={`Service description (e.g. ${firm.starterPresets[0]?.description || 'Item'})`}
+            className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-300"
           />
           <input
             type="text"
@@ -754,7 +800,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             type="button"
             disabled={presetBusy || !newPreset.description.trim()}
             onClick={handleAddPreset}
-            className="inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F2D5E] rounded-md hover:bg-[#15538E] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs font-semibold text-white rounded-md hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            style={{ backgroundColor: firm.accentHex }}
           >
             <Plus className="w-3.5 h-3.5" />
             Add
@@ -793,13 +840,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
         <div>
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#0F2D5E]" />
+            <Users className="w-4 h-4" style={{ color: firm.accentHex }} />
             <h2 className="text-base font-semibold text-slate-900">
               Saved Customer Directory ({customers.length})
             </h2>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Saved customers autocomplete automatically as you type in the bill editor and share across both accounts.
+            Saved customers autocomplete automatically as you type in the bill editor for {firm.name}.
           </p>
         </div>
 
@@ -832,7 +879,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             type="button"
             disabled={customerBusy || !newCustomer.name.trim()}
             onClick={handleAddCustomer}
-            className="inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F2D5E] rounded-md hover:bg-[#15538E] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs font-semibold text-white rounded-md hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            style={{ backgroundColor: firm.accentHex }}
           >
             <Plus className="w-3.5 h-3.5" />
             Add
@@ -877,14 +925,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Authorized Account */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-[#EFF6FC] text-[#0F2D5E] flex items-center justify-center shrink-0">
+          <div
+            className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+            style={{ backgroundColor: firm.accentSoftBg, color: firm.accentHex }}
+          >
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900">Authorized Account</h2>
-            <p className="text-sm font-medium text-[#0F2D5E] break-all mt-0.5">{userEmail}</p>
+            <p className="text-sm font-medium break-all mt-0.5" style={{ color: firm.accentHex }}>
+              {userEmail}
+            </p>
             <p className="text-xs text-slate-500 mt-0.5">
-              Access is restricted strictly to the two approved workspace email accounts.
+              Access is restricted strictly to the four approved business email accounts.
             </p>
           </div>
         </div>

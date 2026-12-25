@@ -149,12 +149,13 @@ export function computeBillTotals(bill: BillDraft): BillTotals {
   );
 
   let discountAmount = 0;
-  if (bill.discountEnabled && subtotal > 0 && bill.discountValue > 0) {
+  const safeDiscountVal = Number.isFinite(bill.discountValue) ? bill.discountValue : 0;
+  if (bill.discountEnabled && subtotal > 0 && safeDiscountVal > 0) {
     if (bill.discountType === 'percent') {
-      const clampedPct = Math.min(100, Math.max(0, bill.discountValue));
+      const clampedPct = Math.min(100, Math.max(0, safeDiscountVal));
       discountAmount = round2((subtotal * clampedPct) / 100);
     } else {
-      discountAmount = round2(Math.min(subtotal, Math.max(0, bill.discountValue)));
+      discountAmount = round2(Math.min(subtotal, Math.max(0, safeDiscountVal)));
     }
   }
 
@@ -165,8 +166,9 @@ export function computeBillTotals(bill: BillDraft): BillTotals {
   let sgstAmount = 0;
   let igstAmount = 0;
 
-  if (bill.gstEnabled && taxableAmount > 0 && bill.gstRate > 0) {
-    const clampedRate = Math.min(100, Math.max(0, bill.gstRate));
+  const safeGstRate = Number.isFinite(bill.gstRate) ? bill.gstRate : 0;
+  if (bill.gstEnabled && taxableAmount > 0 && safeGstRate > 0) {
+    const clampedRate = Math.min(100, Math.max(0, safeGstRate));
     gstAmount = round2((taxableAmount * clampedRate) / 100);
     if (bill.gstMode === 'CGST_SGST') {
       cgstAmount = round2(gstAmount / 2);

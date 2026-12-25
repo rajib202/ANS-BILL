@@ -23,7 +23,11 @@ import {
 import {
   AppTab,
   BillDraft,
+  BusinessCardDraft,
   BusinessProfile,
+  CardCutGuideMode,
+  CardPrintOrientation,
+  CardSheetSideMode,
   FirmWorkspaceId,
   PaymentStatus,
   QuoteStatus,
@@ -31,6 +35,7 @@ import {
   ReceiptDraft,
   ReceiptPrintLayout,
   SavedBill,
+  SavedBusinessCard,
   SavedCustomer,
   SavedReceipt,
   ServicePreset,
@@ -72,6 +77,7 @@ import {
 import {
   deleteSharedBill,
   deleteSignatureAsset,
+  deleteWorkspaceBusinessCard,
   deleteWorkspaceCustomer,
   deleteWorkspacePreset,
   deleteWorkspaceReceipt,
@@ -79,12 +85,25 @@ import {
   saveBusinessProfile,
   saveSharedBill,
   saveSignatureAsset,
+  saveWorkspaceBusinessCard,
   saveWorkspaceCustomer,
   saveWorkspacePreset,
   saveWorkspaceReceipt,
   updateBillPaymentStatus,
   updateQuoteStatus,
 } from './lib/firestoreService';
+import {
+  buildWhatsAppCardShareUrl,
+  createDefaultBusinessCardDraft,
+} from './lib/businessCardDefaults';
+import {
+  captureCardFacePng,
+  dataUrlToPngFile,
+  downloadCardPng,
+  exportSheet25Pdf,
+  exportSingleCardPdf,
+  printSheet25Pdf,
+} from './lib/cardExport';
 import {
   buildWhatsAppReceiptShareUrl,
   buildWhatsAppShareUrl,
@@ -97,6 +116,7 @@ import { FirmSelectorScreen } from './components/FirmSelectorScreen';
 import { BillSheetSet } from './components/BillSheet';
 import { BillEditorPanel } from './components/BillEditorPanel';
 import { BillHistoryView } from './components/BillHistoryView';
+import { BusinessCardsView } from './components/BusinessCardsView';
 import { LedgerView } from './components/LedgerView';
 import { ReceiptSheetSet } from './components/ReceiptSheet';
 import { ReceiptsView } from './components/ReceiptsView';
@@ -200,6 +220,13 @@ function AppContent() {
     layout: ReceiptPrintLayout;
   } | null>(null);
 
+  const [businessCards, setBusinessCards] = useState<SavedBusinessCard[]>([]);
+  const [cardDraft, setCardDraft] = useState<BusinessCardDraft>(() =>
+    createDefaultBusinessCardDraft(buildDefaultProfileForFirm('primary'), 'primary')
+  );
+  const [isSavingCard, setIsSavingCard] = useState(false);
+  const [isExportingCard, setIsExportingCard] = useState(false);
+
   const [customers, setCustomers] = useState<SavedCustomer[]>([]);
   const [presets, setPresets] = useState<ServicePreset[]>([]);
   const [billsLoading, setBillsLoading] = useState(false);
@@ -227,6 +254,10 @@ function AppContent() {
   const historyPageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const receiptPageRef = useRef<HTMLDivElement | null>(null);
   const historyReceiptPageRef = useRef<HTMLDivElement | null>(null);
+  const cardFrontExportRef = useRef<HTMLDivElement | null>(null);
+  const cardBackExportRef = useRef<HTMLDivElement | null>(null);
+  const cardSheetFrontExportRef = useRef<HTMLDivElement | null>(null);
+  const cardSheetBackExportRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const loadRequestRef = useRef(0);
   const shareReceiptViaWhatsAppRef = useRef<
@@ -268,6 +299,19 @@ function AppContent() {
     };
   }, [firmMenuOpen]);
 
+  // Dismiss confirmation dialogs on Escape
+  useEffect(() => {
+    if (!pendingDuplicateConfirm && !pendingSwitchFirmId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingDuplicateConfirm(null);
+        setPendingSwitchFirmId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingDuplicateConfirm, pendingSwitchFirmId]);
+
   const loadFirmWorkspace = useCallback(
     async (firmId: FirmWorkspaceId, targetUser?: User | null) => {
       const currentUser = targetUser ?? user;
@@ -289,12 +333,14 @@ function AppContent() {
       // Immediately isolate UI state so previous firm's data never flashes
       setSavedBills([]);
       setReceipts([]);
+      setBusinessCards([]);
       setCustomers([]);
       setPresets([]);
       setSignature(null);
       setProfile(baseProfile);
       setDraft(createDefaultBillDraft(baseProfile, [], firmId));
       setReceiptDraft(createDefaultReceiptDraft(baseProfile, [], firmId));
+      setCardDraft(createDefaultBusinessCardDraft(baseProfile, firmId));
       setSyncLinkedBill(true);
       setIsDirty(false);
       setBillsLoading(true);
@@ -310,6 +356,7 @@ function AppContent() {
         setSignature(data.signature);
         setSavedBills(data.bills);
         setReceipts(data.receipts);
+        setBusinessCards(data.businessCards);
         setCustomers(data.customers);
         setPresets(data.presets);
         if (data.warnings.length > 0) {
@@ -329,6 +376,7 @@ function AppContent() {
             firmId
           )
         );
+        setCardDraft(createDefaultBusinessCardDraft(data.profile, firmId));
         setIsDirty(false);
       } catch (err) {
         if (loadRequestRef.current !== reqId) return;
@@ -357,7 +405,9 @@ function AppContent() {
         setActiveFirmId(null);
         setSavedBills([]);
         setReceipts([]);
+        setBusinessCards([]);
         setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+        setCardDraft(createDefaultBusinessCardDraft(base, 'primary'));
         setCustomers([]);
         setPresets([]);
         setSignature(null);
@@ -384,7 +434,9 @@ function AppContent() {
       setActiveFirmId(null);
       setSavedBills([]);
       setReceipts([]);
+      setBusinessCards([]);
       setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+      setCardDraft(createDefaultBusinessCardDraft(base, 'primary'));
       setCustomers([]);
       setPresets([]);
       setSignature(null);
@@ -409,7 +461,9 @@ function AppContent() {
         setActiveFirmId(null);
         setSavedBills([]);
         setReceipts([]);
+        setBusinessCards([]);
         setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+        setCardDraft(createDefaultBusinessCardDraft(base, 'primary'));
         setCustomers([]);
         setPresets([]);
         setSignature(null);
@@ -433,7 +487,9 @@ function AppContent() {
         setAuthReady(true);
         setSavedBills([]);
         setReceipts([]);
+        setBusinessCards([]);
         setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+        setCardDraft(createDefaultBusinessCardDraft(base, 'primary'));
         setCustomers([]);
         setPresets([]);
         setProfile(base);
@@ -692,10 +748,12 @@ function AppContent() {
       setSignature(null);
       setSavedBills([]);
       setReceipts([]);
+      setBusinessCards([]);
       setCustomers([]);
       setPresets([]);
       setDraft(createDefaultBillDraft(base, [], 'primary'));
       setReceiptDraft(createDefaultReceiptDraft(base, [], 'primary'));
+      setCardDraft(createDefaultBusinessCardDraft(base, 'primary'));
       setWhatsAppBanner(null);
       setHistoryReceiptAction(null);
       setHistoryExportBill(null);
@@ -1349,13 +1407,17 @@ function AppContent() {
             canShare?: (data: ShareData) => boolean;
           };
           if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
-            await nav.share({
-              files: [file],
-              title: `Receipt ${receiptLike.receiptNumber}`,
-              text: `Payment Receipt ${receiptLike.receiptNumber} (${amountLabel})`,
-            });
-            showToast('Receipt shared');
-            return;
+            try {
+              await nav.share({
+                files: [file],
+                title: `Receipt ${receiptLike.receiptNumber}`,
+                text: `Payment Receipt ${receiptLike.receiptNumber} (${amountLabel})`,
+              });
+              showToast('Receipt shared');
+              return;
+            } catch (shareErr) {
+              if (shareErr instanceof Error && shareErr.name === 'AbortError') return;
+            }
           }
           const url = URL.createObjectURL(file);
           const a = document.createElement('a');
@@ -1385,6 +1447,223 @@ function AppContent() {
   useEffect(() => {
     shareReceiptViaWhatsAppRef.current = shareReceiptViaWhatsApp;
   }, [shareReceiptViaWhatsApp]);
+
+  const handleNewBusinessCard = () => {
+    if (!activeFirmId) return;
+    setCardDraft(createDefaultBusinessCardDraft(profile, activeFirmId));
+    showToast('Ready for a new business card', 'info');
+  };
+
+  const handleResetCardServices = () => {
+    setCardDraft((prev) => ({
+      ...prev,
+      services: activeFirm.services.map((s) => s.label).slice(0, 6),
+    }));
+    showToast('Services reset to firm defaults', 'info');
+  };
+
+  const handleSaveBusinessCard = async () => {
+    if (!user?.email || !isAuthorizedEmail(user.email) || !activeFirmId) return;
+    if (!cardDraft.businessName.trim()) {
+      showToast('Business name is required to save the card.', 'error');
+      return;
+    }
+    setIsSavingCard(true);
+    try {
+      const saved = await saveWorkspaceBusinessCard(
+        user.uid,
+        user.email.toLowerCase(),
+        cardDraft,
+        activeFirmId
+      );
+      setBusinessCards((prev) => {
+        const exists = prev.some((c) => c.id === saved.id);
+        const next = exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [saved, ...prev];
+        return next.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      });
+      setCardDraft(saved);
+      showToast(`Saved card "${saved.label}"`);
+    } catch (err) {
+      console.error(err);
+      showToast(extractFriendlyError(err, 'Could not save business card'), 'error');
+    } finally {
+      setIsSavingCard(false);
+    }
+  };
+
+  const handleOpenSavedBusinessCard = (card: SavedBusinessCard) => {
+    setCardDraft({ ...card });
+    showToast(`Opened "${card.label}"`, 'info');
+  };
+
+  const handleDuplicateSavedBusinessCard = (card: SavedBusinessCard) => {
+    setCardDraft({
+      ...card,
+      id: undefined,
+      label: `${card.label} (Copy)`.slice(0, 80),
+      createdAtMs: undefined,
+      updatedAtMs: undefined,
+    });
+    showToast('Duplicated card draft — click Save Card to keep it', 'info');
+  };
+
+  const handleDeleteSavedBusinessCard = async (card: SavedBusinessCard) => {
+    if (!activeFirmId) return;
+    try {
+      await deleteWorkspaceBusinessCard(card.id, activeFirmId);
+      setBusinessCards((prev) => prev.filter((c) => c.id !== card.id));
+      if (cardDraft.id === card.id) {
+        setCardDraft(createDefaultBusinessCardDraft(profile, activeFirmId));
+      }
+      showToast(`Deleted "${card.label}"`, 'info');
+    } catch (err) {
+      console.error(err);
+      showToast(extractFriendlyError(err, 'Could not delete business card'), 'error');
+    }
+  };
+
+  const handleDownloadCardPng = async (side: 'front' | 'back') => {
+    const node = side === 'back' ? cardBackExportRef.current : cardFrontExportRef.current;
+    if (!node) {
+      showToast('Card preview is not ready yet.', 'error');
+      return;
+    }
+    setIsExportingCard(true);
+    try {
+      const base = `${cardDraft.businessName || activeFirm.shortName}-Card-${side}`;
+      const filename = await downloadCardPng(node, base);
+      showToast(`Downloaded ${filename}`);
+    } catch (err) {
+      console.error(err);
+      showToast('Could not export card PNG.', 'error');
+    } finally {
+      setIsExportingCard(false);
+    }
+  };
+
+  const handleDownloadSingleCardPdf = async (sideMode: CardSheetSideMode) => {
+    setIsExportingCard(true);
+    try {
+      const base = `${cardDraft.businessName || activeFirm.shortName}-Card`;
+      const { blob, filename } = await exportSingleCardPdf(
+        { front: cardFrontExportRef.current, back: cardBackExportRef.current },
+        sideMode,
+        base
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Downloaded ${filename}`);
+    } catch (err) {
+      console.error(err);
+      showToast('Could not export card PDF.', 'error');
+    } finally {
+      setIsExportingCard(false);
+    }
+  };
+
+  const handleShareCardWhatsApp = async (side: 'front' | 'back') => {
+    const node = side === 'back' ? cardBackExportRef.current : cardFrontExportRef.current;
+    const waUrl = buildWhatsAppCardShareUrl(cardDraft);
+    const baseName = `${cardDraft.businessName || activeFirm.shortName}-Card-${side}`;
+    setIsExportingCard(true);
+    try {
+      if (node) {
+        const pngDataUrl = await captureCardFacePng(node, 2.5);
+        const file = await dataUrlToPngFile(pngDataUrl, `${baseName}.png`);
+        const nav = navigator as Navigator & {
+          canShare?: (data: ShareData) => boolean;
+        };
+        if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
+          try {
+            await nav.share({
+              files: [file],
+              title: `${cardDraft.businessName} — Business Card`,
+              text: `${cardDraft.businessName}${cardDraft.phone ? ` · ${cardDraft.phone}` : ''}`,
+            });
+            showToast('Business card shared');
+            return;
+          } catch (shareErr) {
+            if (shareErr instanceof Error && shareErr.name === 'AbortError') return;
+          }
+        }
+        const url = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = file.name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setWhatsAppBanner({
+          billNumber: `${cardDraft.businessName} Card`,
+          url: waUrl,
+          filename: file.name,
+        });
+        showToast('Card image downloaded · Open WhatsApp to send');
+        return;
+      }
+      showToast('Could not prepare card image.', 'error');
+    } catch (err) {
+      console.error(err);
+      showToast('Could not prepare card for WhatsApp.', 'error');
+    } finally {
+      setIsExportingCard(false);
+    }
+  };
+
+  const handleExportCardSheet25Pdf = async (
+    orientation: CardPrintOrientation,
+    cutGuide: CardCutGuideMode,
+    sideMode: CardSheetSideMode
+  ) => {
+    setIsExportingCard(true);
+    try {
+      const base = `${cardDraft.businessName || activeFirm.shortName}-18x12`;
+      const filename = await exportSheet25Pdf({
+        frontNode: cardSheetFrontExportRef.current || cardFrontExportRef.current,
+        backNode: cardSheetBackExportRef.current || cardBackExportRef.current,
+        orientation,
+        cutGuide,
+        sideMode,
+        filenameBase: base,
+      });
+      showToast(`Downloaded ${filename}`);
+    } catch (err) {
+      console.error(err);
+      showToast('Could not generate 18×12" print sheet PDF.', 'error');
+    } finally {
+      setIsExportingCard(false);
+    }
+  };
+
+  const handlePrintCardSheet25 = async (
+    orientation: CardPrintOrientation,
+    cutGuide: CardCutGuideMode,
+    sideMode: CardSheetSideMode
+  ) => {
+    setIsExportingCard(true);
+    try {
+      await printSheet25Pdf({
+        frontNode: cardSheetFrontExportRef.current || cardFrontExportRef.current,
+        backNode: cardSheetBackExportRef.current || cardBackExportRef.current,
+        orientation,
+        cutGuide,
+        sideMode,
+        title: `${cardDraft.businessName || activeFirm.name} - 18x12 25-Up Cards`,
+      });
+    } catch (err) {
+      console.error(err);
+      showToast('Could not open 18×12" print preview.', 'error');
+    } finally {
+      setIsExportingCard(false);
+    }
+  };
 
   const handleSaveCustomer = async (customer: {
     id?: string;
@@ -1484,6 +1763,7 @@ function AppContent() {
     try {
       await saveBusinessProfile(user.uid, user.email.toLowerCase(), nextProfile, activeFirmId);
       const prevTemplate = profile.templateId;
+      const prevTagline = (profile.tagline || '').trim();
       setProfile(nextProfile);
 
       // Update current unsaved draft theme if it was following the previous default
@@ -1496,6 +1776,18 @@ function AppContent() {
               : prev.templateId,
           currencySymbol: nextProfile.currencySymbol || '₹',
         }));
+      }
+
+      // Sync unsaved business card draft tagline if it was following the previous profile tagline
+      if (!cardDraft.id) {
+        const nextTagline = (nextProfile.tagline || activeFirm.tagline).trim();
+        setCardDraft((prev) => {
+          const curTagline = (prev.tagline || '').trim();
+          if (!curTagline || curTagline === prevTagline) {
+            return { ...prev, tagline: nextTagline };
+          }
+          return prev;
+        });
       }
       showToast('Settings & theme saved');
     } catch (err) {
@@ -1674,8 +1966,9 @@ function AppContent() {
         >
           {(
             [
-              { id: 'editor', label: 'Editor' },
+              { id: 'editor', label: 'Invoice' },
               { id: 'receipts', label: 'Receipts' },
+              { id: 'cards', label: 'Cards' },
               { id: 'history', label: 'History' },
               { id: 'ledger', label: 'Ledger' },
               { id: 'settings', label: 'Settings' },
@@ -1943,6 +2236,35 @@ function AppContent() {
           </div>
         )}
 
+        {activeTab === 'cards' && (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <BusinessCardsView
+              firm={activeFirm}
+              draft={cardDraft}
+              savedCards={businessCards}
+              isSaving={isSavingCard}
+              isExporting={isExportingCard}
+              frontExportRef={cardFrontExportRef}
+              backExportRef={cardBackExportRef}
+              sheetFrontExportRef={cardSheetFrontExportRef}
+              sheetBackExportRef={cardSheetBackExportRef}
+              onChangeDraft={setCardDraft}
+              onNewCard={handleNewBusinessCard}
+              onResetServices={handleResetCardServices}
+              onSaveCard={handleSaveBusinessCard}
+              onOpenSavedCard={handleOpenSavedBusinessCard}
+              onDuplicateSavedCard={handleDuplicateSavedBusinessCard}
+              onDeleteSavedCard={handleDeleteSavedBusinessCard}
+              onDownloadPng={handleDownloadCardPng}
+              onDownloadSinglePdf={handleDownloadSingleCardPdf}
+              onShareWhatsApp={handleShareCardWhatsApp}
+              onExportSheet25Pdf={handleExportCardSheet25Pdf}
+              onPrintSheet25={handlePrintCardSheet25}
+              onNotify={showToast}
+            />
+          </div>
+        )}
+
         {activeTab === 'history' && (
           <div className="no-print flex-1 overflow-y-auto clean-scroll">
             <BillHistoryView
@@ -2040,9 +2362,14 @@ function AppContent() {
       {whatsAppBanner && (
         <div className="no-print fixed bottom-16 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-16 sm:max-w-md z-50 px-4 py-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 shadow-md flex items-center justify-between gap-3">
           <div className="min-w-0 text-xs">
-            <div className="font-semibold">PDF ready: {whatsAppBanner.filename}</div>
+            <div className="font-semibold">
+              {/\.(png|jpg|jpeg|webp)$/i.test(whatsAppBanner.filename) ? 'Image' : 'PDF'} ready:{' '}
+              {whatsAppBanner.filename}
+            </div>
             <div className="text-emerald-800 mt-0.5">
-              Attach the downloaded PDF inside WhatsApp.
+              Attach the downloaded{' '}
+              {/\.(png|jpg|jpeg|webp)$/i.test(whatsAppBanner.filename) ? 'card image' : 'PDF'} inside
+              WhatsApp.
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">

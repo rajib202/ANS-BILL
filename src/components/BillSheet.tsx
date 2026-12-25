@@ -400,8 +400,12 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                       ) : null}
                       {profile.tagline ? (
                         <div
-                          className="italic font-medium leading-[1.28] mt-1.5"
-                          style={{ color: '#14699e', fontSize: '9.5px' }}
+                          className="font-semibold tracking-[0.01em] leading-[1.3] mt-1.5 pl-2"
+                          style={{
+                            color: '#134e84',
+                            fontSize: '9.2px',
+                            borderLeft: '2px solid #1ea2dc',
+                          }}
                         >
                           {profile.tagline}
                         </div>

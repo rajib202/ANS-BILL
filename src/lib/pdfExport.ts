@@ -341,7 +341,18 @@ export async function printPagesReliably(
       body.appendChild(sheet);
     });
 
+    let printed = false;
+    let readyTimer: number | null = null;
+    let safety = 0;
+
     const triggerPrint = () => {
+      if (printed) return;
+      printed = true;
+      window.clearTimeout(safety);
+      if (readyTimer !== null) {
+        window.clearTimeout(readyTimer);
+        readyTimer = null;
+      }
       try {
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
@@ -356,7 +367,7 @@ export async function printPagesReliably(
 
     const imgs = Array.from(doc.querySelectorAll('img'));
     if (!imgs.length) {
-      window.setTimeout(triggerPrint, 80);
+      readyTimer = window.setTimeout(triggerPrint, 80);
       return;
     }
 
@@ -364,22 +375,18 @@ export async function printPagesReliably(
     const doneOne = () => {
       pending -= 1;
       if (pending <= 0) {
-        window.setTimeout(triggerPrint, 120);
+        window.clearTimeout(safety);
+        if (readyTimer === null && !printed) {
+          readyTimer = window.setTimeout(triggerPrint, 120);
+        }
       }
     };
-    const safety = window.setTimeout(triggerPrint, 2500);
+    safety = window.setTimeout(triggerPrint, 2500);
     imgs.forEach((img) => {
       if (img.complete && img.naturalWidth > 0) {
         doneOne();
       } else {
-        img.addEventListener(
-          'load',
-          () => {
-            window.clearTimeout(safety);
-            doneOne();
-          },
-          { once: true }
-        );
+        img.addEventListener('load', doneOne, { once: true });
         img.addEventListener('error', doneOne, { once: true });
       }
     });

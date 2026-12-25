@@ -90,3 +90,83 @@ export async function compressSignatureImage(
 
   throw new Error('Image is too complex to compress cleanly. Please upload a smaller cropped signature.');
 }
+
+/**
+ * Compresses an uploaded visiting card portrait, shop photo, or logo client-side
+ * with strict raster MIME allowlist and size cap so it stays well within Firestore limits.
+ */
+export async function compressCardPhotoImage(
+  file: File,
+  options: { maxW?: number; maxH?: number; transparentBg?: boolean } = {}
+): Promise<{ dataUrl: string; fileName: string }> {
+  if (!ALLOWED_SIGNATURE_TYPES.has(file.type)) {
+    throw new Error('Please choose a PNG, JPG, or WebP image.');
+  }
+  if (file.size > MAX_UPLOAD_FILE_BYTES) {
+    throw new Error('Image file is too large. Please choose a file under 10 MB.');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Could not read the selected file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not decode the image file.'));
+    el.src = rawDataUrl;
+  });
+
+  const maxW0 = options.maxW ?? 640;
+  const maxH0 = options.maxH ?? 640;
+  const attempts = [
+    { scale: 1, quality: 0.86 },
+    { scale: 0.8, quality: 0.8 },
+    { scale: 0.65, quality: 0.72 },
+    { scale: 0.5, quality: 0.66 },
+    { scale: 0.4, quality: 0.6 },
+  ];
+
+  for (const attempt of attempts) {
+    const ratio = Math.min((maxW0 * attempt.scale) / img.width, (maxH0 * attempt.scale) / img.height, 1);
+    const w = Math.max(1, Math.round(img.width * ratio));
+    const h = Math.max(1, Math.round(img.height * ratio));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas context unavailable.');
+
+    if (options.transparentBg) {
+      ctx.clearRect(0, 0, w, h);
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const webpUrl = canvas.toDataURL('image/webp', attempt.quality);
+    if (webpUrl.startsWith('data:image/webp;base64,') && webpUrl.length <= MAX_DATA_URL_LENGTH) {
+      return { dataUrl: webpUrl, fileName: file.name };
+    }
+
+    if (!options.transparentBg) {
+      const jpegUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+      if (jpegUrl.startsWith('data:image/jpeg;base64,') && jpegUrl.length <= MAX_DATA_URL_LENGTH) {
+        return { dataUrl: jpegUrl, fileName: file.name };
+      }
+    } else {
+      const pngUrl = canvas.toDataURL('image/png');
+      if (pngUrl.startsWith('data:image/png;base64,') && pngUrl.length <= MAX_DATA_URL_LENGTH) {
+        return { dataUrl: pngUrl, fileName: file.name };
+      }
+    }
+  }
+
+  throw new Error('Photo is too large to store cleanly. Please crop or resize it smaller.');
+}
+

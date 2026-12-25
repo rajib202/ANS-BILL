@@ -344,6 +344,18 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     });
   }, [selectedEntry]);
 
+  // Close statement drawer on Escape when not actively exporting
+  useEffect(() => {
+    if (!selectedEntry) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !statementExporting) {
+        setSelectedCustomerKey(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedEntry, statementExporting]);
+
   // Trigger offscreen Statement PDF export / Print
   useEffect(() => {
     if (!statementExporting || !selectedEntry) return;
@@ -352,10 +364,10 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       if (cancelled) return;
       const nodes = statementPageRefs.current.filter((n): n is HTMLDivElement => n !== null);
-      if (!nodes.length) return;
       const safeCust = selectedEntry.summary.name.replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 28);
       const baseName = `${firm.billPrefix}-Statement-${safeCust || 'Customer'}`;
       try {
+        if (!nodes.length) return;
         if (statementExporting === 'pdf') {
           await exportPagesToPdf(nodes, baseName);
           onNotify(`Downloaded ${baseName}.pdf`, 'success');

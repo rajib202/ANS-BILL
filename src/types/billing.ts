@@ -5,7 +5,7 @@ export type DiscountType = 'flat' | 'percent';
 export type PaymentStatus = 'paid' | 'unpaid' | 'partial';
 export type DocType = 'bill' | 'quote';
 export type QuoteStatus = 'draft' | 'sent' | 'accepted';
-export type AppTab = 'editor' | 'receipts' | 'history' | 'ledger' | 'settings';
+export type AppTab = 'editor' | 'receipts' | 'cards' | 'history' | 'ledger' | 'settings';
 export type PaymentMode = 'cash' | 'upi' | 'bank_transfer' | 'cheque' | 'card';
 export type ReceiptPrintLayout = 'single-top' | 'three-up';
 export type ReceiptCopyLabelMode = 'copy-labels' | 'identical';
@@ -197,3 +197,58 @@ export interface SavedReceipt extends ReceiptDraft {
   createdAtMs: number;
   updatedAtMs: number;
 }
+
+export type BusinessCardTemplateId =
+  | 'executive-split'
+  | 'midnight-corporate'
+  | 'photo-showcase'
+  | 'minimal-studio'
+  | 'architectural-banner'
+  | 'signature-ribbon';
+
+export type CardPrintOrientation = 'landscape-18x12' | 'portrait-12x18';
+export type CardCutGuideMode = 'crop-marks' | 'dashed-lines' | 'tight-grid';
+export type CardSheetSideMode = 'front' | 'back' | 'duplex';
+export type CardSideView = 'front' | 'back' | 'both';
+export type CardLayoutMode = 'front-only' | 'front-back';
+
+export interface BusinessCardDraft {
+  id?: string;
+  label: string;
+  templateId: BusinessCardTemplateId;
+  accentColor: string;
+  businessName: string;
+  tagline: string;
+  proprietorName: string;
+  roleTitle: string;
+  phone: string;
+  altPhone: string;
+  email: string;
+  website: string;
+  address: string;
+  gstin: string;
+  services: string[];
+  cardSideMode?: CardLayoutMode;
+  showLogo: boolean;
+  showQr: boolean;
+  showPhotos: boolean;
+  useCustomPhoto: boolean;
+  customPhotoDataUrl: string;
+  customLogoDataUrl: string;
+  backHeading: string;
+  createdByEmail?: string;
+  updatedByEmail?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface SavedBusinessCard extends BusinessCardDraft {
+  id: string;
+  ownerId: string;
+  workspaceId: FirmWorkspaceId;
+  createdByEmail: string;
+  updatedByEmail: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+

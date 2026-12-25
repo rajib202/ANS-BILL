@@ -15,7 +15,10 @@ import {
 } from 'firebase/firestore';
 import {
   BillDraft,
+  BusinessCardDraft,
+  BusinessCardTemplateId,
   BusinessProfile,
+  CardLayoutMode,
   DocType,
   FirmWorkspaceId,
   PaymentMode,
@@ -23,6 +26,7 @@ import {
   QuoteStatus,
   ReceiptDraft,
   SavedBill,
+  SavedBusinessCard,
   SavedCustomer,
   SavedReceipt,
   ServicePreset,
@@ -36,7 +40,7 @@ import {
   normalizeLogoId,
   normalizeTemplateId,
 } from './defaults';
-import { buildDefaultProfileForFirm, getFirmConfig } from './firms';
+import { buildDefaultProfileForFirm, getFirmConfig, isLegacyDefaultTagline } from './firms';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 function clampStr(val: string, maxLen: number): string {
@@ -81,7 +85,12 @@ function parseProfileData(
     businessName: typeof d.businessName === 'string' ? d.businessName : base.businessName,
     businessLine1: typeof d.businessLine1 === 'string' ? d.businessLine1 : base.businessLine1,
     businessLine2: typeof d.businessLine2 === 'string' ? d.businessLine2 : base.businessLine2,
-    tagline: typeof d.tagline === 'string' ? d.tagline : base.tagline,
+    tagline:
+      typeof d.tagline === 'string'
+        ? isLegacyDefaultTagline(workspaceId, d.tagline)
+          ? base.tagline
+          : d.tagline
+        : base.tagline,
     proprietor: typeof d.proprietor === 'string' ? d.proprietor : base.proprietor,
     address: typeof d.address === 'string' ? d.address : base.address,
     phone: typeof d.phone === 'string' ? d.phone : base.phone,
@@ -177,6 +186,41 @@ function buildProfilePayload(
   return isNew ? { ...base, createdAt: serverTimestamp() } : base;
 }
 
+function isTransientFirestoreError(err: unknown): boolean {
+  const obj = err as { code?: string; message?: string } | null;
+  const code = String(obj?.code ?? '').toLowerCase();
+  const msg = String(obj?.message ?? err ?? '').toLowerCase();
+  if (code.includes('permission') || msg.includes('permission') || msg.includes('insufficient')) {
+    return false;
+  }
+  if (code.includes('resource-exhausted') || msg.includes('quota')) {
+    return false;
+  }
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('the client is offline') ||
+    msg.includes('could not reach cloud firestore') ||
+    msg.includes('unavailable')
+  );
+}
+
+async function withTransientRetry<T>(fn: () => Promise<T>, retries = 1): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (
+      retries > 0 &&
+      isTransientFirestoreError(err) &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      await new Promise((r) => setTimeout(r, 700));
+      return withTransientRetry(fn, retries - 1);
+    }
+    throw err;
+  }
+}
+
 /**
  * Loads firm-scoped workspace data without composite-index-requiring orderBy queries.
  * Sorts results client-side by createdAtMs descending.
@@ -190,6 +234,7 @@ export async function loadSharedWorkspace(
   signature: SignatureAsset | null;
   bills: SavedBill[];
   receipts: SavedReceipt[];
+  businessCards: SavedBusinessCard[];
   customers: SavedCustomer[];
   presets: ServicePreset[];
   warnings: string[];
@@ -202,53 +247,84 @@ export async function loadSharedWorkspace(
   const warnings: string[] = [];
 
   try {
-    const [wsProfileSnap, wsSigSnap, wsBillsSnap, wsReceiptsRes, wsCustomersRes, wsPresetsRes] = await Promise.all([
-      getDoc(wsProfileRef),
-      getDoc(wsSigRef),
-      getDocs(
-        query(
-          collection(db, 'workspaces', workspaceId, 'bills'),
-          where('workspaceId', '==', workspaceId),
-          limit(500)
+    const [
+      wsProfileSnap,
+      wsSigSnap,
+      wsBillsSnap,
+      wsReceiptsRes,
+      wsCardsRes,
+      wsCustomersRes,
+      wsPresetsRes,
+    ] = await Promise.all([
+      withTransientRetry(() => getDoc(wsProfileRef)),
+      withTransientRetry(() => getDoc(wsSigRef)),
+      withTransientRetry(() =>
+        getDocs(
+          query(
+            collection(db, 'workspaces', workspaceId, 'bills'),
+            where('workspaceId', '==', workspaceId),
+            limit(500)
+          )
         )
       ),
-      getDocs(
-        query(
-          collection(db, 'workspaces', workspaceId, 'receipts'),
-          where('workspaceId', '==', workspaceId),
-          limit(500)
+      withTransientRetry(() =>
+        getDocs(
+          query(
+            collection(db, 'workspaces', workspaceId, 'receipts'),
+            where('workspaceId', '==', workspaceId),
+            limit(500)
+          )
         )
       )
         .then((snap) => ({ ok: true as const, snap }))
         .catch((err) => {
           console.error('Failed to load payment receipts:', err);
-          warnings.push('Could not load payment receipts history (check Firestore rules).');
+          warnings.push('Could not load payment receipts history (check connection or Firestore rules).');
           return { ok: false as const, snap: null };
         }),
-      getDocs(
-        query(
-          collection(db, 'workspaces', workspaceId, 'customers'),
-          where('workspaceId', '==', workspaceId),
-          limit(300)
+      withTransientRetry(() =>
+        getDocs(
+          query(
+            collection(db, 'workspaces', workspaceId, 'businessCards'),
+            where('workspaceId', '==', workspaceId),
+            limit(100)
+          )
+        )
+      )
+        .then((snap) => ({ ok: true as const, snap }))
+        .catch((err) => {
+          console.error('Failed to load business cards:', err);
+          warnings.push('Could not load saved business cards (check connection or Firestore rules).');
+          return { ok: false as const, snap: null };
+        }),
+      withTransientRetry(() =>
+        getDocs(
+          query(
+            collection(db, 'workspaces', workspaceId, 'customers'),
+            where('workspaceId', '==', workspaceId),
+            limit(300)
+          )
         )
       )
         .then((snap) => ({ ok: true as const, snap }))
         .catch((err) => {
           console.error('Failed to load customers directory:', err);
-          warnings.push('Could not load saved customers directory (check Firestore rules).');
+          warnings.push('Could not load saved customers directory (check connection or Firestore rules).');
           return { ok: false as const, snap: null };
         }),
-      getDocs(
-        query(
-          collection(db, 'workspaces', workspaceId, 'presets'),
-          where('workspaceId', '==', workspaceId),
-          limit(150)
+      withTransientRetry(() =>
+        getDocs(
+          query(
+            collection(db, 'workspaces', workspaceId, 'presets'),
+            where('workspaceId', '==', workspaceId),
+            limit(150)
+          )
         )
       )
         .then((snap) => ({ ok: true as const, snap }))
         .catch((err) => {
           console.error('Failed to load service presets:', err);
-          warnings.push('Could not load service item presets (check Firestore rules).');
+          warnings.push('Could not load service item presets (check connection or Firestore rules).');
           return { ok: false as const, snap: null };
         }),
     ]);
@@ -261,6 +337,9 @@ export async function loadSharedWorkspace(
     const receipts: SavedReceipt[] = (wsReceiptsRes.snap?.docs || [])
       .map((docSnap) => mapReceiptDoc(docSnap.id, docSnap.data(), uid, normalizedEmail, firm.defaultTemplateId))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const businessCards: SavedBusinessCard[] = (wsCardsRes.snap?.docs || [])
+      .map((docSnap) => mapBusinessCardDoc(docSnap.id, docSnap.data(), uid, workspaceId, normalizedEmail))
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
     const customers: SavedCustomer[] = (wsCustomersRes.snap?.docs || [])
       .map((docSnap) => mapCustomerDoc(docSnap.id, docSnap.data(), uid))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -337,34 +416,42 @@ export async function loadSharedWorkspace(
           for (const snap of legacyBillsSnap.docs) {
             const mapped = mapBillDoc(snap.id, snap.data(), uid, userEmail, firm.defaultTemplateId);
             migrated.push(mapped);
+            const safeItems = (mapped.items || []).slice(0, 100).map((it, idx) => ({
+              id: clampStr(it.id || `item_${idx + 1}`, 64),
+              description: clampStr(it.description || '', 500),
+              hsnCode: clampStr(it.hsnCode || '', 20),
+              qty: clampStr(it.qty || '', 30),
+              rate: clampStr(it.rate || '', 30),
+              amount: clampNum(it.amount, 0, 1000000000),
+            }));
             const targetRef = doc(db, 'workspaces', workspaceId, 'bills', snap.id);
             batch.set(targetRef, {
               ownerId: uid,
               workspaceId,
               templateId: mapped.templateId,
-              billNumber: mapped.billNumber,
-              billDate: mapped.billDate,
-              docTitle: mapped.docTitle,
-              customerName: mapped.customerName,
-              customerGstin: mapped.customerGstin,
-              currencySymbol: mapped.currencySymbol,
-              items: mapped.items,
-              subtotal: mapped.subtotal,
-              discountEnabled: mapped.discountEnabled,
-              discountType: mapped.discountType,
-              discountValue: mapped.discountValue,
-              discountAmount: mapped.discountAmount,
-              gstEnabled: mapped.gstEnabled,
-              gstMode: mapped.gstMode,
-              gstRate: mapped.gstRate,
-              gstAmount: mapped.gstAmount,
-              roundOff: mapped.roundOff,
-              grandTotal: mapped.grandTotal,
-              amountInWords: mapped.amountInWords,
-              showWords: mapped.showWords,
-              showSignature: mapped.showSignature,
-              pageCount: mapped.pageCount,
-              notes: mapped.notes,
+              billNumber: clampStr(mapped.billNumber, 40),
+              billDate: clampStr(mapped.billDate, 20),
+              docTitle: clampStr(mapped.docTitle, 80),
+              customerName: clampStr(mapped.customerName, 300),
+              customerGstin: clampStr(mapped.customerGstin, 30),
+              currencySymbol: clampStr(mapped.currencySymbol || '₹', 5),
+              items: safeItems,
+              subtotal: clampNum(mapped.subtotal, 0, 1000000000),
+              discountEnabled: Boolean(mapped.discountEnabled),
+              discountType: mapped.discountType === 'percent' ? 'percent' : 'flat',
+              discountValue: clampNum(mapped.discountValue, 0, 1000000000),
+              discountAmount: clampNum(mapped.discountAmount, 0, 1000000000),
+              gstEnabled: Boolean(mapped.gstEnabled),
+              gstMode: mapped.gstMode === 'IGST' ? 'IGST' : 'CGST_SGST',
+              gstRate: clampNum(mapped.gstRate, 0, 100),
+              gstAmount: clampNum(mapped.gstAmount, 0, 1000000000),
+              roundOff: clampNum(mapped.roundOff, -100, 100),
+              grandTotal: clampNum(mapped.grandTotal, 0, 1000000000),
+              amountInWords: clampStr(mapped.amountInWords || '', 300),
+              showWords: Boolean(mapped.showWords),
+              showSignature: Boolean(mapped.showSignature),
+              pageCount: Math.max(1, Math.min(20, Math.round(mapped.pageCount || 1))),
+              notes: clampStr(mapped.notes || '', 300),
               createdByEmail: normalizedEmail,
               updatedByEmail: normalizedEmail,
               createdAt: serverTimestamp(),
@@ -379,7 +466,7 @@ export async function loadSharedWorkspace(
       }
     }
 
-    return { profile, signature, bills, receipts, customers, presets, warnings };
+    return { profile, signature, bills, receipts, businessCards, customers, presets, warnings };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, wsBillsPath);
   }
@@ -816,7 +903,7 @@ export async function saveSharedBill(
       pageCount: mutableFields.pageCount,
       notes: mutableFields.notes,
       createdByEmail: storedCreatorEmail,
-      updatedByEmail: actorEmail,
+      updatedByEmail: normalizedEmail,
       createdAtMs: draft.createdAtMs ?? now,
       updatedAtMs: now,
     },
@@ -830,8 +917,9 @@ export async function updateBillPaymentStatus(
   paidAmount: number,
   workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<void> {
-  const path = `workspaces/${workspaceId}/bills/${billId}`;
-  const ref = doc(db, 'workspaces', workspaceId, 'bills', billId);
+  const safeId = sanitizeDocId(billId, 'bill');
+  const path = `workspaces/${workspaceId}/bills/${safeId}`;
+  const ref = doc(db, 'workspaces', workspaceId, 'bills', safeId);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
@@ -856,8 +944,9 @@ export async function updateQuoteStatus(
   quoteStatus: QuoteStatus,
   workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<void> {
-  const path = `workspaces/${workspaceId}/bills/${billId}`;
-  const ref = doc(db, 'workspaces', workspaceId, 'bills', billId);
+  const safeId = sanitizeDocId(billId, 'bill');
+  const path = `workspaces/${workspaceId}/bills/${safeId}`;
+  const ref = doc(db, 'workspaces', workspaceId, 'bills', safeId);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
@@ -879,9 +968,10 @@ export async function deleteSharedBill(
   billId: string,
   workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<void> {
-  const path = `workspaces/${workspaceId}/bills/${billId}`;
+  const safeId = sanitizeDocId(billId, 'bill');
+  const path = `workspaces/${workspaceId}/bills/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', workspaceId, 'bills', billId));
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'bills', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -953,9 +1043,10 @@ export async function deleteWorkspaceCustomer(
   customerId: string,
   workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<void> {
-  const path = `workspaces/${workspaceId}/customers/${customerId}`;
+  const safeId = sanitizeDocId(customerId, 'cust');
+  const path = `workspaces/${workspaceId}/customers/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', workspaceId, 'customers', customerId));
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'customers', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1027,9 +1118,10 @@ export async function deleteWorkspacePreset(
   presetId: string,
   workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<void> {
-  const path = `workspaces/${workspaceId}/presets/${presetId}`;
+  const safeId = sanitizeDocId(presetId, 'preset');
+  const path = `workspaces/${workspaceId}/presets/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', workspaceId, 'presets', presetId));
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'presets', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1293,7 +1385,7 @@ export async function saveWorkspaceReceipt(
       balanceAfterPayment: mutableFields.balanceAfterPayment,
       showStamp: mutableFields.showStamp,
       createdByEmail: storedCreatorEmail,
-      updatedByEmail: actorEmail,
+      updatedByEmail: normalizedEmail,
       createdAtMs: draft.createdAtMs ?? now,
       updatedAtMs: now,
     },
@@ -1309,8 +1401,9 @@ export async function deleteWorkspaceReceipt(
 ): Promise<{
   updatedBillPayment?: { billId: string; paymentStatus: PaymentStatus; paidAmount: number };
 }> {
-  const path = `workspaces/${workspaceId}/receipts/${receiptId}`;
-  const receiptRef = doc(db, 'workspaces', workspaceId, 'receipts', receiptId);
+  const safeReceiptId = sanitizeDocId(receiptId, 'rcpt');
+  const path = `workspaces/${workspaceId}/receipts/${safeReceiptId}`;
+  const receiptRef = doc(db, 'workspaces', workspaceId, 'receipts', safeReceiptId);
   const normalizedEmail = normalizeEmail(actorEmail);
   let updatedBillPayment: { billId: string; paymentStatus: PaymentStatus; paidAmount: number } | undefined;
 
@@ -1320,7 +1413,9 @@ export async function deleteWorkspaceReceipt(
       if (!receiptSnap.exists()) return;
 
       const rd = receiptSnap.data();
-      const linkedBillId = typeof rd.linkedBillId === 'string' ? rd.linkedBillId.trim() : '';
+      const rawLinkedBillId = typeof rd.linkedBillId === 'string' ? rd.linkedBillId.trim() : '';
+      const linkedBillId =
+        rawLinkedBillId && /^[a-zA-Z0-9_\-]{1,128}$/.test(rawLinkedBillId) ? rawLinkedBillId : '';
       const receiptAmount = round2(Math.max(0, Number(rd.amountReceived ?? 0)));
 
       let billRef = null;
@@ -1390,22 +1485,29 @@ export async function loadFirmOverviewSummary(
   workspaceId: FirmWorkspaceId,
   monthKey: string
 ): Promise<FirmOverviewSummary> {
-  const [billsSnap, receiptsSnap] = await Promise.all([
-    getDocs(
-      query(
-        collection(db, 'workspaces', workspaceId, 'bills'),
-        where('workspaceId', '==', workspaceId),
-        limit(500)
-      )
-    ),
-    getDocs(
-      query(
-        collection(db, 'workspaces', workspaceId, 'receipts'),
-        where('workspaceId', '==', workspaceId),
-        limit(500)
-      )
-    ),
-  ]);
+  const billsPath = `workspaces/${workspaceId}/bills`;
+  let billsSnap;
+  let receiptsSnap;
+  try {
+    [billsSnap, receiptsSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'workspaces', workspaceId, 'bills'),
+          where('workspaceId', '==', workspaceId),
+          limit(500)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'workspaces', workspaceId, 'receipts'),
+          where('workspaceId', '==', workspaceId),
+          limit(500)
+        )
+      ),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, billsPath);
+  }
 
   let totalBilled = 0;
   let totalCollected = 0;
@@ -1470,3 +1572,188 @@ export async function loadFirmOverviewSummary(
     gstCollected,
   };
 }
+
+const VALID_CARD_TEMPLATES: BusinessCardTemplateId[] = [
+  'executive-split',
+  'midnight-corporate',
+  'photo-showcase',
+  'minimal-studio',
+  'architectural-banner',
+  'signature-ribbon',
+];
+
+const SAFE_CARD_IMAGE_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function normalizeCardTemplateId(val: unknown): BusinessCardTemplateId {
+  return typeof val === 'string' && VALID_CARD_TEMPLATES.includes(val as BusinessCardTemplateId)
+    ? (val as BusinessCardTemplateId)
+    : 'executive-split';
+}
+
+function sanitizeCardDataUrl(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  if (val.length === 0 || val.length > 95000) return '';
+  return SAFE_CARD_IMAGE_URL_RE.test(val) ? val : '';
+}
+
+function sanitizeAccentColor(val: unknown, fallback: string): string {
+  if (typeof val === 'string' && HEX_COLOR_RE.test(val.trim())) {
+    return val.trim().toUpperCase();
+  }
+  return HEX_COLOR_RE.test(fallback) ? fallback.toUpperCase() : '#0F2D5E';
+}
+
+function mapBusinessCardDoc(
+  id: string,
+  d: Record<string, unknown>,
+  fallbackUid: string,
+  workspaceId: FirmWorkspaceId,
+  fallbackEmail: string
+): SavedBusinessCard {
+  const firm = getFirmConfig(workspaceId);
+  const rawServices = Array.isArray(d.services) ? d.services : [];
+  const services = rawServices
+    .slice(0, 6)
+    .map((s) => clampStr(String(s ?? ''), 80))
+    .filter((s) => s.length > 0);
+
+  return {
+    id,
+    ownerId: typeof d.ownerId === 'string' ? d.ownerId : fallbackUid,
+    workspaceId,
+    label: clampStr(String(d.label ?? `${firm.shortName} Card`), 80) || `${firm.shortName} Card`,
+    templateId: normalizeCardTemplateId(d.templateId),
+    accentColor: sanitizeAccentColor(d.accentColor, firm.accentHex),
+    businessName: clampStr(String(d.businessName ?? firm.upperName), 100) || firm.upperName,
+    tagline: (() => {
+      const raw = clampStr(String(d.tagline ?? ''), 120);
+      return isLegacyDefaultTagline(workspaceId, raw) ? firm.tagline : raw;
+    })(),
+    proprietorName: clampStr(String(d.proprietorName ?? ''), 100),
+    roleTitle: clampStr(String(d.roleTitle ?? ''), 60),
+    phone: clampStr(String(d.phone ?? ''), 40),
+    altPhone: clampStr(String(d.altPhone ?? ''), 40),
+    email: clampStr(String(d.email ?? ''), 120),
+    website: clampStr(String(d.website ?? ''), 120),
+    address: clampStr(String(d.address ?? ''), 240),
+    gstin: clampStr(String(d.gstin ?? ''), 30),
+    services,
+    cardSideMode: d.cardSideMode === 'front-only' ? 'front-only' : 'front-back',
+    showLogo: d.showLogo !== false,
+    showQr: d.showQr !== false,
+    showPhotos: d.showPhotos !== false,
+    useCustomPhoto: Boolean(d.useCustomPhoto),
+    customPhotoDataUrl: sanitizeCardDataUrl(d.customPhotoDataUrl),
+    customLogoDataUrl: sanitizeCardDataUrl(d.customLogoDataUrl),
+    backHeading: clampStr(String(d.backHeading ?? 'Our Services'), 60),
+    createdByEmail: typeof d.createdByEmail === 'string' ? d.createdByEmail : fallbackEmail,
+    updatedByEmail: typeof d.updatedByEmail === 'string' ? d.updatedByEmail : fallbackEmail,
+    createdAtMs: toMillis(d.createdAt),
+    updatedAtMs: toMillis(d.updatedAt),
+  };
+}
+
+export async function saveWorkspaceBusinessCard(
+  uid: string,
+  actorEmail: string,
+  draft: BusinessCardDraft,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
+): Promise<SavedBusinessCard> {
+  const firm = getFirmConfig(workspaceId);
+  const safeUid = sanitizeDocId(uid, 'user');
+  const normalizedEmail = normalizeEmail(actorEmail);
+  const isNew = !draft.id;
+  const cardId = sanitizeDocId(draft.id || '', 'card');
+  const cardPath = `workspaces/${workspaceId}/businessCards/${cardId}`;
+  const cardRef = doc(db, 'workspaces', workspaceId, 'businessCards', cardId);
+
+  const businessName = clampStr(draft.businessName.trim(), 100);
+  if (!businessName) {
+    throw new Error('Business name is required.');
+  }
+  const label = clampStr(draft.label.trim() || `${businessName} Card`, 80);
+  const services = (draft.services || [])
+    .map((s) => clampStr(String(s ?? '').trim(), 80))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const mutableFields = {
+    label,
+    templateId: normalizeCardTemplateId(draft.templateId),
+    accentColor: sanitizeAccentColor(draft.accentColor, firm.accentHex),
+    businessName,
+    tagline: clampStr(draft.tagline.trim(), 120),
+    proprietorName: clampStr(draft.proprietorName.trim(), 100),
+    roleTitle: clampStr(draft.roleTitle.trim(), 60),
+    phone: clampStr(draft.phone.trim(), 40),
+    altPhone: clampStr(draft.altPhone.trim(), 40),
+    email: clampStr(draft.email.trim(), 120),
+    website: clampStr(draft.website.trim(), 120),
+    address: clampStr(draft.address.trim(), 240),
+    gstin: clampStr(draft.gstin.trim().toUpperCase(), 30),
+    services,
+    cardSideMode: (draft.cardSideMode === 'front-only' ? 'front-only' : 'front-back') as CardLayoutMode,
+    showLogo: draft.showLogo !== false,
+    showQr: draft.showQr !== false,
+    showPhotos: draft.showPhotos !== false,
+    useCustomPhoto: Boolean(draft.useCustomPhoto),
+    customPhotoDataUrl: sanitizeCardDataUrl(draft.customPhotoDataUrl),
+    customLogoDataUrl: sanitizeCardDataUrl(draft.customLogoDataUrl),
+    backHeading: clampStr(draft.backHeading.trim() || 'Our Services', 60),
+    updatedByEmail: normalizedEmail,
+    updatedAt: serverTimestamp(),
+  };
+
+  let storedOwnerId = safeUid;
+  let storedCreatorEmail = normalizedEmail;
+  let storedCreatedAtMs = draft.createdAtMs || Date.now();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(cardRef);
+      if (!existingSnap.exists()) {
+        tx.set(cardRef, {
+          ownerId: safeUid,
+          workspaceId,
+          createdByEmail: normalizedEmail,
+          createdAt: serverTimestamp(),
+          ...mutableFields,
+        });
+      } else {
+        const ed = existingSnap.data();
+        storedOwnerId = String(ed.ownerId || safeUid);
+        storedCreatorEmail = String(ed.createdByEmail || normalizedEmail);
+        storedCreatedAtMs = toMillis(ed.createdAt) || storedCreatedAtMs;
+        tx.update(cardRef, mutableFields);
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, cardPath);
+  }
+
+  return {
+    id: cardId,
+    ownerId: storedOwnerId,
+    workspaceId,
+    ...mutableFields,
+    createdByEmail: storedCreatorEmail,
+    updatedByEmail: normalizedEmail,
+    createdAtMs: storedCreatedAtMs,
+    updatedAtMs: Date.now(),
+  };
+}
+
+export async function deleteWorkspaceBusinessCard(
+  cardId: string,
+  workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
+): Promise<void> {
+  const safeId = sanitizeDocId(cardId, 'card');
+  const cardPath = `workspaces/${workspaceId}/businessCards/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'businessCards', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, cardPath);
+  }
+}
+

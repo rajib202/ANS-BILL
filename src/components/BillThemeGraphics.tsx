@@ -153,7 +153,10 @@ export const ThemedHeader: React.FC<{
                   </div>
                 )}
                 {profile.tagline && (
-                  <div className="italic font-medium mt-1 truncate" style={{ color: '#0f766e', fontSize: '9.3px' }}>
+                  <div
+                    className="pl-2 border-l-2 border-teal-500/60 font-semibold mt-1 leading-[1.3]"
+                    style={{ color: '#0f766e', fontSize: '9px', letterSpacing: '0.01em' }}
+                  >
                     {profile.tagline}
                   </div>
                 )}
@@ -161,13 +164,13 @@ export const ThemedHeader: React.FC<{
             )}
             {firm.id === 'aqua-pets' && profile.tagline && (
               <div
-                className="pl-3 border-l border-teal-200 min-w-0 max-w-[162px]"
-                style={{ color: '#0f766e', fontSize: '9.3px', lineHeight: 1.32 }}
+                className="pl-3 border-l-2 border-teal-500/45 min-w-0 max-w-[172px]"
+                style={{ color: '#0f766e', fontSize: '9px', lineHeight: 1.32 }}
               >
-                <div className="font-bold uppercase text-[9px] tracking-wide text-[#064e3b] mb-0.5">
+                <div className="font-bold uppercase text-[8.5px] tracking-[0.08em] text-[#064e3b] mb-0.5">
                   Est. Dibrugarh
                 </div>
-                <div className="italic">{profile.tagline}</div>
+                <div className="font-semibold italic text-[#0f766e]">{profile.tagline}</div>
               </div>
             )}
           </div>
@@ -230,8 +233,8 @@ export const ThemedHeader: React.FC<{
             {firm.id === 'dcg' ? (
               profile.tagline && (
                 <div
-                  className="pl-2.5 border-l-2 border-red-600/35 text-[8.8px] font-semibold uppercase tracking-wide text-slate-700 leading-snug"
-                  style={{ maxWidth: '126px' }}
+                  className="pl-2.5 border-l-2 border-red-600/70 text-[9px] font-semibold tracking-[0.01em] text-slate-800 leading-[1.32]"
+                  style={{ maxWidth: '132px' }}
                 >
                   {profile.tagline}
                 </div>
@@ -250,6 +253,11 @@ export const ThemedHeader: React.FC<{
                     style={{ color: '#dc2626', fontSize: line2.length > 12 ? '16.5px' : '19.5px' }}
                   >
                     {line2}
+                  </div>
+                )}
+                {profile.tagline && (
+                  <div className="mt-1 pl-2 border-l-2 border-red-600/60 text-[8.8px] font-semibold tracking-[0.01em] text-slate-700 leading-[1.3]">
+                    {profile.tagline}
                   </div>
                 )}
               </div>
@@ -322,7 +330,7 @@ export const ThemedHeader: React.FC<{
                 </div>
               )}
               {profile.tagline && (
-                <div className="text-[9.3px] font-medium text-emerald-800/85 mt-1 tracking-[0.01em] truncate">
+                <div className="pl-2 border-l-2 border-emerald-600/60 text-[9px] font-semibold text-emerald-900/85 mt-1 tracking-[0.01em] leading-[1.3]">
                   {profile.tagline}
                 </div>
               )}
@@ -400,7 +408,7 @@ export const ThemedHeader: React.FC<{
                 </div>
               )}
               {profile.tagline && (
-                <div className="text-[9.3px] font-medium text-slate-500 mt-1 tracking-[0.01em] truncate">
+                <div className="pl-2 border-l-2 border-indigo-500/60 text-[9px] font-semibold text-slate-600 mt-1 tracking-[0.01em] leading-[1.3]">
                   {profile.tagline}
                 </div>
               )}
@@ -474,7 +482,10 @@ export const ThemedHeader: React.FC<{
                 </div>
               )}
               {profile.tagline && (
-                <div className="italic font-medium mt-1 truncate" style={{ color: '#0d9488', fontSize: '9.3px' }}>
+                <div
+                  className="pl-2 border-l-2 border-teal-500/60 font-semibold mt-1 leading-[1.3]"
+                  style={{ color: '#0f766e', fontSize: '9px', letterSpacing: '0.01em' }}
+                >
                   {profile.tagline}
                 </div>
               )}
@@ -552,7 +563,15 @@ export const ThemedHeader: React.FC<{
                 </div>
               )}
               {profile.tagline && (
-                <div className="italic font-normal mt-1 truncate" style={{ color: '#d4d4d8', fontSize: '9.3px' }}>
+                <div
+                  className="pl-2 border-l-2 font-medium mt-1 leading-[1.3]"
+                  style={{
+                    borderColor: 'rgba(227,192,123,0.65)',
+                    color: '#e4e4e7',
+                    fontSize: '9px',
+                    letterSpacing: '0.015em',
+                  }}
+                >
                   {profile.tagline}
                 </div>
               )}
@@ -624,7 +643,10 @@ export const ThemedHeader: React.FC<{
                 </div>
               )}
               {profile.tagline && (
-                <div className="italic font-medium mt-1 truncate" style={{ color: '#14699e', fontSize: '9.3px' }}>
+                <div
+                  className="pl-2 border-l-2 border-sky-500/65 font-semibold mt-1 leading-[1.3]"
+                  style={{ color: '#134e84', fontSize: '9px', letterSpacing: '0.01em' }}
+                >
                   {profile.tagline}
                 </div>
               )}
@@ -698,7 +720,10 @@ export const ThemedHeader: React.FC<{
               </div>
             )}
             {profile.tagline && (
-              <div className="italic font-medium mt-1 truncate" style={{ color: '#475569', fontSize: '9.3px' }}>
+              <div
+                className="pl-2 border-l-2 border-rose-600/65 font-semibold mt-1 leading-[1.3]"
+                style={{ color: '#334155', fontSize: '9px', letterSpacing: '0.01em' }}
+              >
                 {profile.tagline}
               </div>
             )}

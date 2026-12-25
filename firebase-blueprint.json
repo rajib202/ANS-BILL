@@ -365,6 +365,99 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "BusinessCard": {
+      "title": "Firm Business / Visiting Card",
+      "description": "Editable visiting card design with optional compressed custom photo/logo scoped strictly to its firm workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "enum": ["primary", "aqua-pets", "dcg", "prokrit"]
+        },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "templateId": {
+          "type": "string",
+          "enum": [
+            "executive-split",
+            "midnight-corporate",
+            "photo-showcase",
+            "minimal-studio",
+            "architectural-banner",
+            "signature-ribbon"
+          ]
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "tagline": { "type": "string", "maxLength": 120 },
+        "proprietorName": { "type": "string", "maxLength": 100 },
+        "roleTitle": { "type": "string", "maxLength": 60 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "altPhone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "website": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 240 },
+        "gstin": { "type": "string", "maxLength": 30 },
+        "services": { "type": "array", "description": "Up to 6 short service labels displayed on the card." },
+        "cardSideMode": { "type": "string", "enum": ["front-only", "front-back"] },
+        "showLogo": { "type": "boolean" },
+        "showQr": { "type": "boolean" },
+        "showPhotos": { "type": "boolean" },
+        "useCustomPhoto": { "type": "boolean" },
+        "customPhotoDataUrl": {
+          "type": "string",
+          "maxLength": 95000,
+          "pattern": "^$|^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "customLogoDataUrl": {
+          "type": "string",
+          "maxLength": 95000,
+          "pattern": "^$|^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "backHeading": { "type": "string", "maxLength": 60 },
+        "createdByEmail": { "type": "string", "maxLength": 120 },
+        "updatedByEmail": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "label",
+        "templateId",
+        "accentColor",
+        "businessName",
+        "tagline",
+        "proprietorName",
+        "roleTitle",
+        "phone",
+        "altPhone",
+        "email",
+        "website",
+        "address",
+        "gstin",
+        "services",
+        "showLogo",
+        "showQr",
+        "showPhotos",
+        "useCustomPhoto",
+        "customPhotoDataUrl",
+        "customLogoDataUrl",
+        "backHeading",
+        "createdByEmail",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -391,6 +484,10 @@
     "/workspaces/{workspaceId}/receipts/{receiptId}": {
       "schema": { "$ref": "#/entities/Receipt" },
       "description": "Firm 1/3 A4 payment receipts strictly isolated per firm."
+    },
+    "/workspaces/{workspaceId}/businessCards/{cardId}": {
+      "schema": { "$ref": "#/entities/BusinessCard" },
+      "description": "Firm visiting/business card designs with optional custom compressed photo/logo."
     }
   }
 }

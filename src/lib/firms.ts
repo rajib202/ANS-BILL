@@ -24,6 +24,7 @@ export interface FirmConfig {
   logoSrc: string;
   logoIsSquare: boolean;
   tagline: string;
+  taglinePresets: string[];
   categoryLabel: string;
   defaultTemplateId: BillTemplateId;
   hasDefaultStamp: boolean;
@@ -70,7 +71,12 @@ export const FIRMS: FirmConfig[] = [
     logoId: 'apex-prism',
     logoSrc: '/assets/bill/logos/apex_prism.png',
     logoIsSquare: true,
-    tagline: 'Powering Connectivity & Smart Solutions',
+    tagline: 'Powering Connectivity, Security & Smart IT Solutions',
+    taglinePresets: [
+      'Powering Connectivity, Security & Smart IT Solutions',
+      'Engineering Seamless Power, Surveillance & Web Systems',
+      'Trusted Electrical, CCTV & Network Infrastructure Partner',
+    ],
     categoryLabel: 'Electrical, CCTV, Networking & Web',
     defaultTemplateId: 'original',
     hasDefaultStamp: true,
@@ -111,7 +117,12 @@ export const FIRMS: FirmConfig[] = [
     logoId: 'aqua-pets',
     logoSrc: '/assets/bill/logos/aqua_pets.jpg',
     logoIsSquare: false,
-    tagline: 'Aquarium Fishes, Accessories & Exotic Pets',
+    tagline: 'Curated Aquatics, Custom Habitats & Exotic Companions',
+    taglinePresets: [
+      'Curated Aquatics, Custom Habitats & Exotic Companions',
+      'Where Aquatic Elegance Meets Living Artistry',
+      'Premier Ornamental Fishes, Reef Tanks & Exotic Care',
+    ],
     categoryLabel: 'Aquarium Fishes, Tanks & Exotic Pets',
     defaultTemplateId: 'aquatic-wave',
     hasDefaultStamp: true,
@@ -152,7 +163,12 @@ export const FIRMS: FirmConfig[] = [
     logoId: 'dcg',
     logoSrc: '/assets/bill/logos/dcg.jpg',
     logoIsSquare: false,
-    tagline: 'Car & Bike Wrapping, Nameplates & Signboards',
+    tagline: 'Precision Automotive Wraps & Architectural Signage',
+    taglinePresets: [
+      'Precision Automotive Wraps & Architectural Signage',
+      'Defining Style in Vehicle Graphics, 3D Plates & LED',
+      'Bespoke Auto Restyling & Custom Brand Identity Studio',
+    ],
     categoryLabel: 'Wrapping, Nameplates & Signboards',
     defaultTemplateId: 'carbon-motorsport',
     hasDefaultStamp: true,
@@ -193,7 +209,12 @@ export const FIRMS: FirmConfig[] = [
     logoId: 'prokrit',
     logoSrc: '/assets/bill/logos/prokrit.jpg',
     logoIsSquare: true,
-    tagline: 'Electrical, CCTV, Networking & Web Solutions',
+    tagline: 'Integrated Power, Surveillance & Digital Engineering',
+    taglinePresets: [
+      'Integrated Power, Surveillance & Digital Engineering',
+      'Smart Electrical, Security & Web Innovation',
+      'Reliable Tech Infrastructure for Homes & Enterprises',
+    ],
     categoryLabel: 'Electrical, CCTV, Networking & Web',
     defaultTemplateId: 'prokrit-emerald',
     hasDefaultStamp: true,
@@ -223,6 +244,24 @@ export const FIRMS: FirmConfig[] = [
     ],
   },
 ];
+
+export const LEGACY_DEFAULT_TAGLINES: Record<FirmWorkspaceId, string[]> = {
+  primary: ['Powering Connectivity & Smart Solutions'],
+  'aqua-pets': ['Aquarium Fishes, Accessories & Exotic Pets'],
+  dcg: ['Car & Bike Wrapping, Nameplates & Signboards'],
+  prokrit: ['Electrical, CCTV, Networking & Web Solutions'],
+};
+
+export function isLegacyDefaultTagline(
+  firmId: FirmWorkspaceId,
+  tagline: string | null | undefined
+): boolean {
+  const normalized = String(tagline ?? '').trim().toLowerCase();
+  if (!normalized) return false;
+  return (LEGACY_DEFAULT_TAGLINES[firmId] || []).some(
+    (legacy) => legacy.toLowerCase() === normalized
+  );
+}
 
 export function getFirmConfig(firmId: FirmWorkspaceId | string | null | undefined): FirmConfig {
   return FIRMS.find((f) => f.id === firmId) || FIRMS[0];

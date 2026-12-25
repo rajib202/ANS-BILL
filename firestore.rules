@@ -70,6 +70,17 @@ service cloud.firestore {
       return val in ['original', 'apex-prism', 'aqua-pets', 'dcg', 'prokrit'];
     }
 
+    function isValidCardTemplateId(val) {
+      return val in [
+        'executive-split',
+        'midnight-corporate',
+        'photo-showcase',
+        'minimal-studio',
+        'architectural-banner',
+        'signature-ribbon'
+      ];
+    }
+
     // ---- Entity Validators ----
     function isValidWorkspaceProfile(data, workspaceId) {
       return data.keys().hasAll([
@@ -111,7 +122,14 @@ service cloud.firestore {
         && isBoundedString(data.gstin, 0, 30)
         && data.terms is list
         && data.terms.size() <= 8
-        && (data.terms.size() == 0 || isBoundedString(data.terms[0], 0, 220))
+        && (data.terms.size() <= 0 || isBoundedString(data.terms[0], 0, 220))
+        && (data.terms.size() <= 1 || isBoundedString(data.terms[1], 0, 220))
+        && (data.terms.size() <= 2 || isBoundedString(data.terms[2], 0, 220))
+        && (data.terms.size() <= 3 || isBoundedString(data.terms[3], 0, 220))
+        && (data.terms.size() <= 4 || isBoundedString(data.terms[4], 0, 220))
+        && (data.terms.size() <= 5 || isBoundedString(data.terms[5], 0, 220))
+        && (data.terms.size() <= 6 || isBoundedString(data.terms[6], 0, 220))
+        && (data.terms.size() <= 7 || isBoundedString(data.terms[7], 0, 220))
         && isBoundedString(data.defaultTitle, 1, 40)
         && isBoundedString(data.billPrefix, 0, 20)
         && data.nextBillNumber is int && data.nextBillNumber >= 1 && data.nextBillNumber <= 99999999
@@ -195,6 +213,14 @@ service cloud.firestore {
           && isBoundedString(data.items[0].qty, 0, 20)
           && isBoundedString(data.items[0].rate, 0, 20)
           && isNonNegNumber(data.items[0].amount, 1000000000)
+          && data.items[data.items.size() - 1] is map
+          && data.items[data.items.size() - 1].keys().hasOnly(['id', 'description', 'hsnCode', 'qty', 'rate', 'amount'])
+          && isBoundedString(data.items[data.items.size() - 1].id, 1, 64)
+          && isBoundedString(data.items[data.items.size() - 1].description, 0, 300)
+          && (!('hsnCode' in data.items[data.items.size() - 1]) || isBoundedString(data.items[data.items.size() - 1].hsnCode, 0, 20))
+          && isBoundedString(data.items[data.items.size() - 1].qty, 0, 20)
+          && isBoundedString(data.items[data.items.size() - 1].rate, 0, 20)
+          && isNonNegNumber(data.items[data.items.size() - 1].amount, 1000000000)
         ))
         && isNonNegNumber(data.subtotal, 1000000000)
         && data.discountEnabled is bool
@@ -303,6 +329,65 @@ service cloud.firestore {
         && isNonNegNumber(data.linkedBillTotal, 1000000000)
         && isNonNegNumber(data.balanceAfterPayment, 1000000000)
         && data.showStamp is bool
+        && isBoundedString(data.createdByEmail, 1, 120)
+        && isBoundedString(data.updatedByEmail, 1, 120)
+        && data.updatedByEmail.lower() == userEmailLower()
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceBusinessCard(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerId', 'workspaceId', 'label', 'templateId', 'accentColor',
+          'businessName', 'tagline', 'proprietorName', 'roleTitle', 'phone',
+          'altPhone', 'email', 'website', 'address', 'gstin', 'services',
+          'showLogo', 'showQr', 'showPhotos', 'useCustomPhoto',
+          'customPhotoDataUrl', 'customLogoDataUrl', 'backHeading',
+          'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceId', 'label', 'templateId', 'accentColor',
+          'businessName', 'tagline', 'proprietorName', 'roleTitle', 'phone',
+          'altPhone', 'email', 'website', 'address', 'gstin', 'services',
+          'cardSideMode', 'showLogo', 'showQr', 'showPhotos', 'useCustomPhoto',
+          'customPhotoDataUrl', 'customLogoDataUrl', 'backHeading',
+          'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.workspaceId == workspaceId
+        && isValidWorkspaceId(data.workspaceId)
+        && isBoundedString(data.label, 1, 80)
+        && isValidCardTemplateId(data.templateId)
+        && isBoundedString(data.accentColor, 7, 16)
+        && data.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && isBoundedString(data.businessName, 1, 100)
+        && isBoundedString(data.tagline, 0, 120)
+        && isBoundedString(data.proprietorName, 0, 100)
+        && isBoundedString(data.roleTitle, 0, 60)
+        && isBoundedString(data.phone, 0, 40)
+        && isBoundedString(data.altPhone, 0, 40)
+        && isBoundedString(data.email, 0, 120)
+        && isBoundedString(data.website, 0, 120)
+        && isBoundedString(data.address, 0, 240)
+        && isBoundedString(data.gstin, 0, 30)
+        && data.services is list
+        && data.services.size() <= 6
+        && (data.services.size() <= 0 || isBoundedString(data.services[0], 0, 80))
+        && (data.services.size() <= 1 || isBoundedString(data.services[1], 0, 80))
+        && (data.services.size() <= 2 || isBoundedString(data.services[2], 0, 80))
+        && (data.services.size() <= 3 || isBoundedString(data.services[3], 0, 80))
+        && (data.services.size() <= 4 || isBoundedString(data.services[4], 0, 80))
+        && (data.services.size() <= 5 || isBoundedString(data.services[5], 0, 80))
+        && (!('cardSideMode' in data) || data.cardSideMode in ['front-only', 'front-back'])
+        && data.showLogo is bool
+        && data.showQr is bool
+        && data.showPhotos is bool
+        && data.useCustomPhoto is bool
+        && isBoundedString(data.customPhotoDataUrl, 0, 95000)
+        && (data.customPhotoDataUrl == '' || data.customPhotoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
+        && isBoundedString(data.customLogoDataUrl, 0, 95000)
+        && (data.customLogoDataUrl == '' || data.customLogoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
+        && isBoundedString(data.backHeading, 0, 60)
         && isBoundedString(data.createdByEmail, 1, 120)
         && isBoundedString(data.updatedByEmail, 1, 120)
         && data.updatedByEmail.lower() == userEmailLower()
@@ -509,6 +594,40 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(receiptId);
+    }
+
+    // ---- Scoped Firm Workspace: Business / Visiting Cards Collection ----
+    match /workspaces/{workspaceId}/businessCards/{cardId} {
+      allow get: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(cardId);
+      allow list: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && resource.data.workspaceId == workspaceId;
+
+      allow create: if isAuthorizedMember()
+        && isValidWorkspaceId(workspaceId)
+        && isValidId(cardId)
+        && isValidWorkspaceBusinessCard(incoming(), workspaceId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdByEmail.lower() == userEmailLower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedMember()
+        && isValidWorkspaceId(workspaceId)
+        && isValidId(cardId)
+        && isValidWorkspaceBusinessCard(incoming(), workspaceId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'templateId', 'accentColor', 'businessName', 'tagline',
+          'proprietorName', 'roleTitle', 'phone', 'altPhone', 'email',
+          'website', 'address', 'gstin', 'services', 'cardSideMode', 'showLogo', 'showQr',
+          'showPhotos', 'useCustomPhoto', 'customPhotoDataUrl',
+          'customLogoDataUrl', 'backHeading', 'updatedByEmail', 'updatedAt'
+        ]);
+
+      allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(cardId);
     }
 
     // ---- Read-Only Legacy Per-User Access (Assam Net Solutions migration only) ----

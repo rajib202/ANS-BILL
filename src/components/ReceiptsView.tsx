@@ -217,36 +217,34 @@ export const ReceiptsView: React.FC<ReceiptsViewProps> = ({
     return 0;
   }, [linkedBillObj]);
 
+  const existingSavedAmountOnLinkedBill = useMemo(() => {
+    if (!receiptDraft.id || !linkedBillObj) return 0;
+    const savedRec = receipts.find((r) => r.id === receiptDraft.id);
+    if (!savedRec || savedRec.linkedBillId !== linkedBillObj.id) return 0;
+    return savedRec.amountReceived || 0;
+  }, [receiptDraft.id, linkedBillObj, receipts]);
+
   const dueBeforeThisReceipt = useMemo(() => {
     if (!linkedBillObj) return 0;
-    const existingSavedAmount = receiptDraft.id
-      ? receipts.find((r) => r.id === receiptDraft.id)?.amountReceived || 0
-      : 0;
-    const basePaid = Math.max(0, alreadyPaidOnBill - existingSavedAmount);
+    const basePaid = Math.max(0, alreadyPaidOnBill - existingSavedAmountOnLinkedBill);
     return round2(Math.max(0, (linkedBillObj.grandTotal || 0) - basePaid));
-  }, [linkedBillObj, alreadyPaidOnBill, receiptDraft.id, receipts]);
+  }, [linkedBillObj, alreadyPaidOnBill, existingSavedAmountOnLinkedBill]);
 
   const projectedBillStatus = useMemo(() => {
     if (!linkedBillObj) return null;
-    const existingSavedAmount = receiptDraft.id
-      ? receipts.find((r) => r.id === receiptDraft.id)?.amountReceived || 0
-      : 0;
-    const basePaid = Math.max(0, alreadyPaidOnBill - existingSavedAmount);
+    const basePaid = Math.max(0, alreadyPaidOnBill - existingSavedAmountOnLinkedBill);
     const totalPaid = round2(basePaid + Math.max(0, receiptDraft.amountReceived || 0));
     const grand = linkedBillObj.grandTotal || 0;
     if (grand > 0 && totalPaid >= grand - 0.01) return 'paid';
     if (totalPaid > 0) return 'partial';
     return 'unpaid';
-  }, [linkedBillObj, alreadyPaidOnBill, receiptDraft.id, receiptDraft.amountReceived, receipts]);
+  }, [linkedBillObj, alreadyPaidOnBill, existingSavedAmountOnLinkedBill, receiptDraft.amountReceived]);
 
   const updateAmount = (raw: string) => {
     const num = Math.max(0, Number(raw) || 0);
     const billTotal = receiptDraft.linkedBillTotal || 0;
-    const existingSavedAmount = receiptDraft.id
-      ? receipts.find((r) => r.id === receiptDraft.id)?.amountReceived || 0
-      : 0;
     const basePaid = linkedBillObj
-      ? Math.max(0, alreadyPaidOnBill - existingSavedAmount)
+      ? Math.max(0, alreadyPaidOnBill - existingSavedAmountOnLinkedBill)
       : 0;
     const balanceAfter =
       billTotal > 0 ? round2(Math.max(0, billTotal - basePaid - num)) : 0;

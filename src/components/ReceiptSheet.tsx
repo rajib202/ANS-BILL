@@ -119,7 +119,10 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
               {firmDisplayName}
             </div>
             {profile.tagline && (
-              <div className="text-[9.5px] font-medium text-slate-600 leading-[1.3] truncate">
+              <div
+                className="text-[9.3px] font-semibold italic leading-[1.3] truncate pl-2 border-l-2"
+                style={{ color: accentPrimary, borderColor: accentSecondary }}
+              >
                 {profile.tagline}
               </div>
             )}

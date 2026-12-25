@@ -1,0 +1,1108 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Copy,
+  Download,
+  FileText,
+  Grid3x3,
+  ImagePlus,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Save,
+  Share2,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  BusinessCardDraft,
+  CardCutGuideMode,
+  CardLayoutMode,
+  CardPrintOrientation,
+  CardSheetSideMode,
+  CardSideView,
+  SavedBusinessCard,
+} from '../types/billing';
+import { FirmConfig } from '../lib/firms';
+import {
+  BUSINESS_CARD_TEMPLATES,
+  CARD_ACCENT_PRESETS,
+} from '../lib/businessCardDefaults';
+import { compressCardPhotoImage } from '../lib/imageUtils';
+import {
+  CARD_RENDER_HEIGHT,
+  CARD_RENDER_WIDTH,
+  SHEET_CARD_RENDER_HEIGHT,
+  SHEET_CARD_RENDER_WIDTH,
+} from '../lib/cardExport';
+import { getServiceIcon } from '../lib/serviceIcons';
+import { BusinessCardFace } from './BusinessCardFace';
+import { CardSheet25Modal } from './CardSheet25Modal';
+import { SwipeCarousel } from './SwipeCarousel';
+
+interface BusinessCardsViewProps {
+  firm: FirmConfig;
+  draft: BusinessCardDraft;
+  savedCards: SavedBusinessCard[];
+  isSaving: boolean;
+  isExporting: boolean;
+  frontExportRef: React.RefObject<HTMLDivElement | null>;
+  backExportRef: React.RefObject<HTMLDivElement | null>;
+  sheetFrontExportRef: React.RefObject<HTMLDivElement | null>;
+  sheetBackExportRef: React.RefObject<HTMLDivElement | null>;
+  onChangeDraft: (next: BusinessCardDraft) => void;
+  onNewCard: () => void;
+  onResetServices: () => void;
+  onSaveCard: () => Promise<void>;
+  onOpenSavedCard: (card: SavedBusinessCard) => void;
+  onDuplicateSavedCard: (card: SavedBusinessCard) => void;
+  onDeleteSavedCard: (card: SavedBusinessCard) => Promise<void>;
+  onDownloadPng: (side: 'front' | 'back') => Promise<void>;
+  onDownloadSinglePdf: (sideMode: CardSheetSideMode) => Promise<void>;
+  onShareWhatsApp: (side: 'front' | 'back') => Promise<void>;
+  onExportSheet25Pdf: (
+    orientation: CardPrintOrientation,
+    cutGuide: CardCutGuideMode,
+    sideMode: CardSheetSideMode
+  ) => Promise<void>;
+  onPrintSheet25: (
+    orientation: CardPrintOrientation,
+    cutGuide: CardCutGuideMode,
+    sideMode: CardSheetSideMode
+  ) => Promise<void>;
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
+}
+
+type CardEditorPane = 'design' | 'details' | 'services' | 'saved';
+
+export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
+  firm,
+  draft,
+  savedCards,
+  isSaving,
+  isExporting,
+  frontExportRef,
+  backExportRef,
+  sheetFrontExportRef,
+  sheetBackExportRef,
+  onChangeDraft,
+  onNewCard,
+  onResetServices,
+  onSaveCard,
+  onOpenSavedCard,
+  onDuplicateSavedCard,
+  onDeleteSavedCard,
+  onDownloadPng,
+  onDownloadSinglePdf,
+  onShareWhatsApp,
+  onExportSheet25Pdf,
+  onPrintSheet25,
+  onNotify,
+}) => {
+  const [pane, setPane] = useState<CardEditorPane>('design');
+  const [mobileMode, setMobileMode] = useState<'edit' | 'preview'>('edit');
+  const cardSideMode: CardLayoutMode =
+    draft.cardSideMode === 'front-only' ? 'front-only' : 'front-back';
+  const [sideView, setSideView] = useState<CardSideView>(
+    cardSideMode === 'front-only' ? 'front' : 'both'
+  );
+  const [sheetModalOpen, setSheetModalOpen] = useState(false);
+  const [orientation, setOrientation] = useState<CardPrintOrientation>('landscape-18x12');
+  const [cutGuide, setCutGuide] = useState<CardCutGuideMode>('tight-grid');
+  const [sideMode, setSideMode] = useState<CardSheetSideMode>(
+    cardSideMode === 'front-only' ? 'front' : 'duplex'
+  );
+
+  // Keep preview tabs and 12x18 print sheet defaults aligned whenever layout mode switches
+  useEffect(() => {
+    if (cardSideMode === 'front-only') {
+      setSideView('front');
+      setSideMode('front');
+    } else {
+      setSideView((prev) => (prev === 'front' ? 'both' : prev));
+      setSideMode((prev) => (prev === 'front' ? 'duplex' : prev));
+    }
+  }, [cardSideMode]);
+
+  const setCardLayoutMode = (mode: CardLayoutMode) => {
+    onChangeDraft({ ...draft, cardSideMode: mode });
+  };
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [previewScale, setPreviewScale] = useState(1);
+
+  const previewAreaRef = useRef<HTMLDivElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const el = previewAreaRef.current;
+    if (!el) return;
+    const recalc = () => {
+      const w = el.clientWidth - 36;
+      const targetScale = Math.min(1.06, Math.max(0.56, w / CARD_RENDER_WIDTH));
+      setPreviewScale(targetScale);
+    };
+    recalc();
+    const ro = new ResizeObserver(recalc);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sideView, mobileMode]);
+
+  const updateField = <K extends keyof BusinessCardDraft>(
+    key: K,
+    value: BusinessCardDraft[K]
+  ) => {
+    onChangeDraft({ ...draft, [key]: value });
+  };
+
+  const handlePhotoUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const { dataUrl } = await compressCardPhotoImage(file, {
+        maxW: 680,
+        maxH: 480,
+        transparentBg: false,
+      });
+      onChangeDraft({
+        ...draft,
+        useCustomPhoto: true,
+        showPhotos: true,
+        customPhotoDataUrl: dataUrl,
+      });
+      onNotify('Custom photo added to card');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not load photo.', 'error');
+    } finally {
+      setUploadingPhoto(false);
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
+
+  const handleLogoUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingLogo(true);
+    try {
+      const { dataUrl } = await compressCardPhotoImage(file, {
+        maxW: 320,
+        maxH: 320,
+        transparentBg: true,
+      });
+      onChangeDraft({
+        ...draft,
+        showLogo: true,
+        customLogoDataUrl: dataUrl,
+      });
+      onNotify('Custom logo updated');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not load logo.', 'error');
+    } finally {
+      setUploadingLogo(false);
+      if (logoInputRef.current) logoInputRef.current.value = '';
+    }
+  };
+
+  const updateService = (idx: number, val: string) => {
+    const next = [...(draft.services || [])];
+    next[idx] = val;
+    updateField('services', next);
+  };
+
+  const addService = () => {
+    if ((draft.services || []).length >= 6) return;
+    updateField('services', [...(draft.services || []), '']);
+  };
+
+  const removeService = (idx: number) => {
+    updateField(
+      'services',
+      (draft.services || []).filter((_, i) => i !== idx)
+    );
+  };
+
+  const activeSideForSingleAction: 'front' | 'back' = sideView === 'back' ? 'back' : 'front';
+
+  return (
+    <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[390px_minmax(0,1fr)] min-h-0 overflow-hidden bg-[#f4f7fa]">
+      {/* Mobile Edit / Preview Switch */}
+      <div className="lg:hidden px-3 py-2 bg-white border-b border-slate-200 flex items-center justify-center shrink-0">
+        <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
+          <button
+            type="button"
+            onClick={() => setMobileMode('edit')}
+            className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              mobileMode === 'edit' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            Customize
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMode('preview')}
+            className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              mobileMode === 'preview' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            Preview &amp; Print
+          </button>
+        </div>
+      </div>
+
+      {/* Left Editor Panel */}
+      <aside
+        className={`${
+          mobileMode === 'edit' ? 'flex' : 'hidden lg:flex'
+        } flex-col min-h-0 bg-white border-r border-slate-200 overflow-hidden`}
+      >
+        {/* Editor Pane Tabs */}
+        <div className="px-3 pt-2.5 border-b border-slate-200 shrink-0">
+          <SwipeCarousel
+            contentClassName="flex items-center gap-1"
+            fadeColor="#ffffff"
+            fadeWidth={18}
+            ariaLabel="Card editor sections"
+          >
+            {(
+              [
+                { id: 'design', label: 'Design' },
+                { id: 'details', label: 'Details' },
+                { id: 'services', label: 'Services' },
+                { id: 'saved', label: `Saved (${savedCards.length})` },
+              ] as const
+            ).map((t) => {
+              const active = pane === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setPane(t.id)}
+                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active ? 'text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                  style={active ? { borderBottomColor: firm.accentHex, color: firm.accentHex } : undefined}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </SwipeCarousel>
+        </div>
+
+        {/* Pane Content */}
+        <div className="flex-1 overflow-y-auto clean-scroll p-4 space-y-5">
+          {pane === 'design' && (
+            <>
+              {/* Card Sides Mode: Front Only vs Front & Back */}
+              <div>
+                <div className="text-xs font-semibold text-slate-800 mb-2">Card Layout</div>
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg border border-slate-200/80">
+                  <button
+                    type="button"
+                    onClick={() => setCardLayoutMode('front-only')}
+                    className={`py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      cardSideMode === 'front-only'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Front Only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCardLayoutMode('front-back')}
+                    className={`py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      cardSideMode === 'front-back'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Front &amp; Back
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1.5 leading-snug">
+                  {cardSideMode === 'front-only'
+                    ? 'All business details, contact info, and services fit cleanly on one front card.'
+                    : 'Identity and contact details on Front; Services and photo gallery on Back.'}
+                </p>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-800">Card Style (6 Templates)</span>
+                  <button
+                    type="button"
+                    onClick={onNewCard}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> New Card
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {BUSINESS_CARD_TEMPLATES.map((tpl) => {
+                    const active = draft.templateId === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => updateField('templateId', tpl.id)}
+                        className={`text-left rounded-lg border overflow-hidden transition-all cursor-pointer ${
+                          active
+                            ? 'ring-2 ring-offset-1 border-transparent shadow-sm'
+                            : 'border-slate-200 hover:border-slate-300'
+                        }`}
+                        style={
+                          active
+                            ? { ['--tw-ring-color' as string]: draft.accentColor || firm.accentHex }
+                            : undefined
+                        }
+                      >
+                        <div className="relative h-[58px] overflow-hidden bg-slate-100 pointer-events-none">
+                          <div
+                            className="absolute left-0 top-0 origin-top-left"
+                            style={{
+                              width: `${CARD_RENDER_WIDTH}px`,
+                              height: `${CARD_RENDER_HEIGHT}px`,
+                              transform: 'scale(0.32)',
+                            }}
+                          >
+                            <BusinessCardFace
+                              card={{ ...draft, templateId: tpl.id }}
+                              firm={firm}
+                              side="front"
+                            />
+                          </div>
+                        </div>
+                        <div className="px-2 py-1.5 bg-white">
+                          <div className="text-[11px] font-semibold text-slate-900 truncate">
+                            {tpl.name}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate">{tpl.subtitle}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Accent Color */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-800">Accent Color</span>
+                  <span className="text-[11px] font-mono text-slate-500 uppercase tabular-nums">
+                    {draft.accentColor}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {CARD_ACCENT_PRESETS.map((c) => {
+                    const active = draft.accentColor.toUpperCase() === c.hex.toUpperCase();
+                    return (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        title={c.label}
+                        onClick={() => updateField('accentColor', c.hex)}
+                        className={`w-7 h-7 rounded-full transition-transform cursor-pointer ${
+                          active ? 'ring-2 ring-offset-2 ring-slate-800 scale-105' : 'hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: c.hex }}
+                        aria-label={`Accent ${c.label}`}
+                      />
+                    );
+                  })}
+                  <label className="w-7 h-7 rounded-full border border-slate-300 overflow-hidden cursor-pointer flex items-center justify-center bg-white" title="Custom color">
+                    <input
+                      type="color"
+                      value={/^#[0-9a-fA-F]{6}$/.test(draft.accentColor) ? draft.accentColor : firm.accentHex}
+                      onChange={(e) => updateField('accentColor', e.target.value.toUpperCase())}
+                      className="w-10 h-10 -m-2 cursor-pointer border-0"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Toggles */}
+              <div className="space-y-2 pt-1 border-t border-slate-100">
+                <div className="text-xs font-semibold text-slate-800 pt-2">Display Options</div>
+                {(
+                  [
+                    { key: 'showLogo', label: 'Show Firm Logo' },
+                    { key: 'showPhotos', label: 'Show Service / Custom Photos' },
+                    { key: 'showQr', label: 'Include Scannable Contact QR (vCard)' },
+                  ] as const
+                ).map((item) => (
+                  <label
+                    key={item.key}
+                    className="flex items-center justify-between gap-3 py-1.5 cursor-pointer"
+                  >
+                    <span className="text-xs text-slate-700">{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={draft[item.key]}
+                      onChange={(e) => updateField(item.key, e.target.checked)}
+                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                    />
+                  </label>
+                ))}
+              </div>
+
+              {/* Custom Photo & Logo Uploads */}
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="text-xs font-semibold text-slate-800">Photos &amp; Logo</div>
+
+                <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/60 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-700">Card Background / Shop Photo</span>
+                    {draft.customPhotoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeDraft({
+                            ...draft,
+                            useCustomPhoto: false,
+                            customPhotoDataUrl: '',
+                          })
+                        }
+                        className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Use Firm Photos
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => void handlePhotoUpload(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingPhoto}
+                      onClick={() => photoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {uploadingPhoto ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ImagePlus className="w-3.5 h-3.5" />
+                      )}
+                      Upload Photo
+                    </button>
+                    <span className="text-[10.5px] text-slate-500">
+                      {draft.useCustomPhoto && draft.customPhotoDataUrl
+                        ? 'Custom photo active'
+                        : `Using ${firm.shortName} service photos`}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/60 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-700">Custom Logo Override</span>
+                    {draft.customLogoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => updateField('customLogoDataUrl', '')}
+                        className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Reset Logo
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => void handleLogoUpload(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingLogo}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {uploadingLogo ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      Upload Logo
+                    </button>
+                    <span className="text-[10.5px] text-slate-500">PNG, JPG, or WebP</span>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {pane === 'details' && (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Card Save Name
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={draft.label}
+                  onChange={(e) => updateField('label', e.target.value)}
+                  placeholder="e.g., Main Counter Card"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Business Name *
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={draft.businessName}
+                  onChange={(e) => updateField('businessName', e.target.value)}
+                  placeholder={firm.upperName}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Tagline
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={draft.tagline}
+                  onChange={(e) => updateField('tagline', e.target.value)}
+                  placeholder="Short tagline or specialty"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Proprietor Name
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={draft.proprietorName}
+                    onChange={(e) => updateField('proprietorName', e.target.value)}
+                    placeholder="Full name"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Role / Designation
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={draft.roleTitle}
+                    onChange={(e) => updateField('roleTitle', e.target.value)}
+                    placeholder="Proprietor"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Mobile Number
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={40}
+                    value={draft.phone}
+                    onChange={(e) => updateField('phone', e.target.value)}
+                    placeholder="+91 97067 60202"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Alternate Phone
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={40}
+                    value={draft.altPhone}
+                    onChange={(e) => updateField('altPhone', e.target.value)}
+                    placeholder="Optional"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  maxLength={120}
+                  value={draft.email}
+                  onChange={(e) => updateField('email', e.target.value)}
+                  placeholder={firm.email}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Website / Social
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={draft.website}
+                    onChange={(e) => updateField('website', e.target.value)}
+                    placeholder="www.yourfirm.com"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    GSTIN (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={30}
+                    value={draft.gstin}
+                    onChange={(e) => updateField('gstin', e.target.value.toUpperCase())}
+                    placeholder="18AAAAA0000A1Z5"
+                    className="w-full px-3 py-2 text-xs font-mono uppercase rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Address
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={240}
+                  value={draft.address}
+                  onChange={(e) => updateField('address', e.target.value)}
+                  placeholder="Shop / office address"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600 resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Back Side Heading
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={draft.backHeading}
+                  onChange={(e) => updateField('backHeading', e.target.value)}
+                  placeholder="Our Services"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                />
+              </div>
+            </div>
+          )}
+
+          {pane === 'services' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800">Services Listed on Card</div>
+                  <div className="text-[11px] text-slate-500">Up to 6 concise items shown on the back side</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onResetServices}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" /> Reset
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {(draft.services || []).map((svc, idx) => {
+                  const Icon = getServiceIcon(svc);
+                  return (
+                    <div key={idx} className="flex items-center gap-2">
+                      <span
+                        className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0"
+                        style={{ color: firm.accentHex }}
+                        title="Auto-matched service icon"
+                      >
+                        <Icon className="w-4 h-4" strokeWidth={2.1} />
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={svc}
+                        onChange={(e) => updateService(idx, e.target.value)}
+                        placeholder={`Service ${idx + 1}`}
+                        className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeService(idx)}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        aria-label={`Remove service ${idx + 1}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {(draft.services || []).length < 6 && (
+                <button
+                  type="button"
+                  onClick={addService}
+                  className="w-full py-2 rounded-lg border border-dashed border-slate-300 text-xs font-semibold text-slate-600 hover:border-slate-400 hover:text-slate-900 flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Service
+                </button>
+              )}
+
+              <div className="pt-3 border-t border-slate-100">
+                <div className="text-[11px] font-semibold text-slate-700 mb-2">
+                  Built-in Firm Photos ({firm.name})
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {firm.services.map((s, idx) => (
+                    <div
+                      key={`${s.label}-${idx}`}
+                      className="rounded-lg border border-slate-200 overflow-hidden bg-slate-50"
+                    >
+                      {s.img && (
+                        <img
+                          src={s.img}
+                          alt={s.label}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-[56px] object-cover block"
+                        />
+                      )}
+                      <div className="px-2 py-1 text-[10.5px] font-medium text-slate-700 truncate">
+                        {s.label}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {pane === 'saved' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold text-slate-800">
+                  Saved Cards for {firm.name}
+                </div>
+                <button
+                  type="button"
+                  onClick={onNewCard}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" /> New
+                </button>
+              </div>
+
+              {savedCards.length === 0 ? (
+                <div className="py-10 px-4 text-center rounded-lg border border-dashed border-slate-300 bg-slate-50/70">
+                  <div className="text-xs font-semibold text-slate-700">No saved cards yet</div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    Customize a style and click Save Card to store it in {firm.name}&apos;s library.
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {savedCards.map((sc) => {
+                    const isActive = draft.id === sc.id;
+                    return (
+                      <div
+                        key={sc.id}
+                        className={`rounded-lg border p-2.5 bg-white transition-colors ${
+                          isActive ? 'border-slate-900 shadow-sm' : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenSavedCard(sc)}
+                            className="text-left min-w-0 flex-1 cursor-pointer"
+                          >
+                            <div className="text-xs font-bold text-slate-900 truncate">
+                              {sc.label}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {sc.proprietorName || sc.businessName} ·{' '}
+                              {BUSINESS_CARD_TEMPLATES.find((t) => t.id === sc.templateId)?.name ||
+                                sc.templateId}
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              title="Duplicate card"
+                              onClick={() => onDuplicateSavedCard(sc)}
+                              className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete card"
+                              onClick={() => void onDeleteSavedCard(sc)}
+                              className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Save Footer */}
+        <div className="p-3 border-t border-slate-200 bg-white flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void onSaveCard()}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
+            style={{ backgroundColor: firm.accentHex }}
+          >
+            {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+            {draft.id ? 'Update Card' : 'Save Card'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSheetModalOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+          >
+            <Grid3x3 className="w-3.5 h-3.5" />
+            25-Up Sheet
+          </button>
+        </div>
+      </aside>
+
+      {/* Right Live Preview Canvas */}
+      <section
+        className={`${
+          mobileMode === 'preview' ? 'flex' : 'hidden lg:flex'
+        } flex-1 flex-col min-h-0 overflow-hidden`}
+      >
+        {/* Preview Action Toolbar */}
+        <div className="px-3 sm:px-5 py-2.5 bg-white border-b border-slate-200 shrink-0">
+          <SwipeCarousel
+            contentClassName="flex items-center justify-between gap-2.5"
+            fadeColor="#ffffff"
+            fadeWidth={20}
+            ariaLabel="Card preview actions"
+          >
+            <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80 shrink-0">
+              {cardSideMode === 'front-only' ? (
+                <button
+                  type="button"
+                  onClick={() => setCardLayoutMode('front-back')}
+                  className="px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap bg-white text-slate-900 shadow-sm cursor-pointer"
+                  title="Switch to Front & Back"
+                >
+                  Front Only (Switch to Both)
+                </button>
+              ) : (
+                (
+                  [
+                    { id: 'both', label: 'Front & Back' },
+                    { id: 'front', label: 'Front' },
+                    { id: 'back', label: 'Back' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSideView(m.id)}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                      sideView === m.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => void onDownloadPng(activeSideForSingleAction)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                PNG ({activeSideForSingleAction === 'back' ? 'Back' : 'Front'})
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() =>
+                  void onDownloadSinglePdf(
+                    cardSideMode === 'front-only'
+                      ? 'front'
+                      : sideView === 'both'
+                      ? 'duplex'
+                      : sideView
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Card PDF
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => void onShareWhatsApp(activeSideForSingleAction)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                WhatsApp
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSheetModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap cursor-pointer"
+                style={{ backgroundColor: firm.accentHex }}
+              >
+                {isExporting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Grid3x3 className="w-3.5 h-3.5" />
+                )}
+                18 × 12&quot; Sheet (25pc)
+              </button>
+            </div>
+          </SwipeCarousel>
+        </div>
+
+        {/* Live Card Canvas */}
+        <div
+          ref={previewAreaRef}
+          className="flex-1 overflow-y-auto clean-scroll p-5 sm:p-8 flex flex-col items-center justify-center gap-7"
+        >
+          {(sideView === 'front' || sideView === 'both') && (
+            <div className="flex flex-col items-center gap-2 shrink-0">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                {cardSideMode === 'front-only'
+                  ? 'Single-Side Card (All Details) · 3.5 × 2.0 in'
+                  : 'Front Side · 3.5 × 2.0 in'}
+              </div>
+              <div
+                style={{
+                  width: `${CARD_RENDER_WIDTH * previewScale}px`,
+                  height: `${CARD_RENDER_HEIGHT * previewScale}px`,
+                }}
+                className="relative"
+              >
+                <div
+                  className="origin-top-left rounded-[10px] overflow-hidden shadow-[0_18px_42px_-16px_rgba(15,23,42,0.34)] ring-1 ring-slate-200/90"
+                  style={{
+                    width: `${CARD_RENDER_WIDTH}px`,
+                    height: `${CARD_RENDER_HEIGHT}px`,
+                    transform: `scale(${previewScale})`,
+                  }}
+                >
+                  <BusinessCardFace card={draft} firm={firm} side="front" />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {cardSideMode === 'front-back' && (sideView === 'back' || sideView === 'both') && (
+            <div className="flex flex-col items-center gap-2 shrink-0">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Back Side · Services &amp; Contact
+              </div>
+              <div
+                style={{
+                  width: `${CARD_RENDER_WIDTH * previewScale}px`,
+                  height: `${CARD_RENDER_HEIGHT * previewScale}px`,
+                }}
+                className="relative"
+              >
+                <div
+                  className="origin-top-left rounded-[10px] overflow-hidden shadow-[0_18px_42px_-16px_rgba(15,23,42,0.34)] ring-1 ring-slate-200/90"
+                  style={{
+                    width: `${CARD_RENDER_WIDTH}px`,
+                    height: `${CARD_RENDER_HEIGHT}px`,
+                    transform: `scale(${previewScale})`,
+                  }}
+                >
+                  <BusinessCardFace card={draft} firm={firm} side="back" />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Offscreen unscaled Front & Back nodes: 504x288 for single card PNG/PDF and 540x360 for corner-to-corner 25-up sheets */}
+      <div
+        className="no-print fixed -left-[14000px] top-0 pointer-events-none opacity-100"
+        aria-hidden="true"
+      >
+        <BusinessCardFace card={draft} firm={firm} side="front" innerRef={frontExportRef} />
+        <BusinessCardFace card={draft} firm={firm} side="back" innerRef={backExportRef} />
+        <BusinessCardFace
+          card={draft}
+          firm={firm}
+          side="front"
+          widthPx={SHEET_CARD_RENDER_WIDTH}
+          heightPx={SHEET_CARD_RENDER_HEIGHT}
+          innerRef={sheetFrontExportRef}
+        />
+        <BusinessCardFace
+          card={draft}
+          firm={firm}
+          side="back"
+          widthPx={SHEET_CARD_RENDER_WIDTH}
+          heightPx={SHEET_CARD_RENDER_HEIGHT}
+          innerRef={sheetBackExportRef}
+        />
+      </div>
+
+      {/* 12 × 18" 25-Up Print Sheet Modal */}
+      <CardSheet25Modal
+        open={sheetModalOpen}
+        onClose={() => setSheetModalOpen(false)}
+        card={draft}
+        firm={firm}
+        orientation={orientation}
+        onOrientationChange={setOrientation}
+        cutGuide={cutGuide}
+        onCutGuideChange={setCutGuide}
+        sideMode={sideMode}
+        onSideModeChange={setSideMode}
+        onDownloadPdf={() => onExportSheet25Pdf(orientation, cutGuide, sideMode)}
+        onPrintSheet={() => onPrintSheet25(orientation, cutGuide, sideMode)}
+        isBusy={isExporting}
+      />
+    </div>
+  );
+};

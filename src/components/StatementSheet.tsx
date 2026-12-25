@@ -81,6 +81,14 @@ export const StatementSheetSet: React.FC<StatementSheetSetProps> = ({
                     >
                       {profile.businessName || firm.upperName}
                     </div>
+                    {profile.tagline && (
+                      <div
+                        className="font-semibold italic tracking-[0.01em] mt-1 pl-2 border-l-2 leading-[1.28]"
+                        style={{ color: accent, borderColor: firm.accentSecondaryHex, fontSize: '9.6px' }}
+                      >
+                        {profile.tagline}
+                      </div>
+                    )}
                     {profile.address && (
                       <div className="text-[#334155] mt-1 leading-[1.3]" style={{ fontSize: '10px' }}>
                         {profile.address}

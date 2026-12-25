@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, LogOut, Plus, QrCode, RotateCcw, Save, ShieldCheck, Trash2, Upload, Users, Zap } from 'lucide-react';
 import { BillTemplateId, BusinessProfile, SavedCustomer, ServicePreset, SignatureAsset } from '../types/billing';
 import {
@@ -51,6 +51,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isSaving,
 }) => {
   const [form, setForm] = useState<BusinessProfile>(profile);
+  useEffect(() => {
+    setForm(profile);
+  }, [profile]);
   const [removeWhiteBg, setRemoveWhiteBg] = useState(true);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);

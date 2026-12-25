@@ -2304,7 +2304,7 @@ function AppContent() {
         {activeTab === 'settings' && (
           <div className="no-print flex-1 overflow-y-auto clean-scroll">
             <SettingsView
-              key={`${activeFirmId}_${user.uid}_${profile.nextBillNumber}_${profile.templateId}_${profile.businessName}_${profile.upiId || ''}_${profile.defaultShowUpiQr ? '1' : '0'}`}
+              key={`${activeFirmId}_${user.uid}`}
               profile={profile}
               signature={signature}
               customers={customers}

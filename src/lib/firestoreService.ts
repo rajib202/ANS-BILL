@@ -41,7 +41,7 @@ import {
   normalizeTemplateId,
 } from './defaults';
 import { buildDefaultProfileForFirm, getFirmConfig, isLegacyDefaultTagline } from './firms';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 function clampStr(val: string, maxLen: number): string {
   return String(val ?? '').slice(0, maxLen);
@@ -49,6 +49,18 @@ function clampStr(val: string, maxLen: number): string {
 
 function normalizeEmail(email: string): string {
   return clampStr(String(email ?? '').trim().toLowerCase(), 120);
+}
+
+function resolveActorUid(uid: string): string {
+  const activeUid = auth.currentUser?.uid;
+  return typeof activeUid === 'string' && activeUid.trim() ? activeUid.trim() : uid;
+}
+
+function resolveActorEmail(actorEmail: string): string {
+  const activeEmail = auth.currentUser?.email;
+  return normalizeEmail(
+    typeof activeEmail === 'string' && activeEmail.trim() ? activeEmail : actorEmail
+  );
 }
 
 function sanitizeDocId(rawId: string, fallbackPrefix: string): string {
@@ -128,8 +140,22 @@ function buildProfilePayload(
   ownerId: string,
   actorEmail: string,
   profile: BusinessProfile,
+  isNew: true
+): Record<string, unknown>;
+function buildProfilePayload(
+  workspaceId: FirmWorkspaceId,
+  ownerId: string,
+  actorEmail: string,
+  profile: BusinessProfile,
+  isNew: false
+): Record<string, unknown>;
+function buildProfilePayload(
+  workspaceId: FirmWorkspaceId,
+  ownerId: string,
+  actorEmail: string,
+  profile: BusinessProfile,
   isNew: boolean
-) {
+): Record<string, unknown> {
   const firm = getFirmConfig(workspaceId);
   const cleanTerms = (Array.isArray(profile.terms) ? profile.terms : [])
     .map((t) => clampStr(String(t ?? '').trim(), 220))
@@ -145,9 +171,7 @@ function buildProfilePayload(
     100
   );
 
-  const base = {
-    ownerId,
-    workspaceId,
+  const mutableFields = {
     templateId: normalizeTemplateId(profile.templateId, firm.defaultTemplateId),
     logoId: normalizeLogoId(firm.logoId, workspaceId),
     businessName: combinedName,
@@ -179,11 +203,19 @@ function buildProfilePayload(
     upiId: clampStr(String(profile.upiId ?? '').trim(), 100),
     upiName: clampStr(String(profile.upiName ?? '').trim(), 100),
     defaultShowUpiQr: Boolean(profile.defaultShowUpiQr),
-    updatedByEmail: normalizeEmail(actorEmail),
+    updatedByEmail: resolveActorEmail(actorEmail),
     updatedAt: serverTimestamp(),
   };
 
-  return isNew ? { ...base, createdAt: serverTimestamp() } : base;
+  if (isNew) {
+    return {
+      ownerId,
+      workspaceId,
+      ...mutableFields,
+      createdAt: serverTimestamp(),
+    };
+  }
+  return mutableFields;
 }
 
 function isTransientFirestoreError(err: unknown): boolean {
@@ -350,14 +382,18 @@ export async function loadSharedWorkspace(
     if (wsProfileSnap.exists()) {
       profile = parseProfileData(wsProfileSnap.data(), uid, workspaceId);
     } else {
-      profile = { ...buildDefaultProfileForFirm(workspaceId), ownerId: uid };
+      const resolvedUid = resolveActorUid(uid);
+      profile = { ...buildDefaultProfileForFirm(workspaceId), ownerId: resolvedUid };
       // One-time legacy migration runs ONLY for Assam Net Solutions (primary)
       if (workspaceId === 'primary') {
         try {
-          const legacyProfileSnap = await getDoc(doc(db, 'users', uid, 'settings', 'profile'));
+          const legacyProfileSnap = await getDoc(doc(db, 'users', resolvedUid, 'settings', 'profile'));
           if (legacyProfileSnap.exists()) {
-            profile = parseProfileData(legacyProfileSnap.data(), uid, workspaceId);
-            await setDoc(wsProfileRef, buildProfilePayload(workspaceId, uid, userEmail, profile, true));
+            profile = parseProfileData(legacyProfileSnap.data(), resolvedUid, workspaceId);
+            await setDoc(
+              wsProfileRef,
+              buildProfilePayload(workspaceId, resolvedUid, normalizedEmail, profile, true)
+            );
           }
         } catch {
           // Ignore when no legacy profile exists
@@ -377,21 +413,22 @@ export async function loadSharedWorkspace(
       }
     } else if (workspaceId === 'primary') {
       try {
-        const legacySigSnap = await getDoc(doc(db, 'users', uid, 'assets', 'signature'));
+        const resolvedUid = resolveActorUid(uid);
+        const legacySigSnap = await getDoc(doc(db, 'users', resolvedUid, 'assets', 'signature'));
         if (legacySigSnap.exists() && typeof legacySigSnap.data().dataUrl === 'string') {
           const ld = legacySigSnap.data();
-          if (safeImageDataUrlRe.test(ld.dataUrl)) {
+          if (ld.dataUrl.length <= 95000 && safeImageDataUrlRe.test(ld.dataUrl)) {
             signature = {
-              ownerId: uid,
+              ownerId: resolvedUid,
               dataUrl: ld.dataUrl,
               fileName: typeof ld.fileName === 'string' ? ld.fileName : 'signature.png',
             };
             await setDoc(wsSigRef, {
-              ownerId: uid,
+              ownerId: resolvedUid,
               workspaceId,
               dataUrl: signature.dataUrl,
               fileName: clampStr(signature.fileName, 120),
-              updatedByEmail: normalizedEmail,
+              updatedByEmail: resolveActorEmail(normalizedEmail),
               updatedAt: serverTimestamp(),
             });
           }
@@ -403,38 +440,54 @@ export async function loadSharedWorkspace(
 
     if (workspaceId === 'primary' && bills.length === 0) {
       try {
+        const resolvedUid = resolveActorUid(uid);
         const legacyBillsSnap = await getDocs(
           query(
-            collection(db, 'users', uid, 'bills'),
-            where('ownerId', '==', uid),
+            collection(db, 'users', resolvedUid, 'bills'),
+            where('ownerId', '==', resolvedUid),
             limit(50)
           )
         );
         if (!legacyBillsSnap.empty) {
           const batch = writeBatch(db);
           const migrated: SavedBill[] = [];
+          const actorEmailSafe = resolveActorEmail(normalizedEmail);
           for (const snap of legacyBillsSnap.docs) {
-            const mapped = mapBillDoc(snap.id, snap.data(), uid, userEmail, firm.defaultTemplateId);
+            const safeBillId = sanitizeDocId(snap.id, 'bill');
+            const mapped = mapBillDoc(safeBillId, snap.data(), resolvedUid, actorEmailSafe, firm.defaultTemplateId);
             migrated.push(mapped);
             const safeItems = (mapped.items || []).slice(0, 100).map((it, idx) => ({
-              id: clampStr(it.id || `item_${idx + 1}`, 64),
-              description: clampStr(it.description || '', 500),
-              hsnCode: clampStr(it.hsnCode || '', 20),
-              qty: clampStr(it.qty || '', 30),
-              rate: clampStr(it.rate || '', 30),
+              id: clampStr(String(it.id || `item_${idx + 1}`).replace(/[^a-zA-Z0-9_\-]/g, '_'), 64) || `item_${idx + 1}`,
+              description: clampStr(it.description || '', 300),
+              hsnCode: clampStr(String(it.hsnCode ?? '').trim().toUpperCase(), 20),
+              qty: clampStr(String(it.qty ?? ''), 20),
+              rate: clampStr(String(it.rate ?? ''), 20),
               amount: clampNum(it.amount, 0, 1000000000),
             }));
-            const targetRef = doc(db, 'workspaces', workspaceId, 'bills', snap.id);
+            const safeBillDate = clampStr(
+              String(mapped.billDate ?? '').trim() || new Date().toISOString().slice(0, 10),
+              20
+            );
+            const safeBillNumber = clampStr(
+              String(mapped.billNumber ?? '').trim() ||
+                `${firm.billPrefix}${getIndianFinancialYearCode(safeBillDate)}${BILL_FY_START_SEQUENCE}`,
+              40
+            );
+            const safeDocTitle = clampStr(
+              String(mapped.docTitle ?? '').trim() || 'BILL / CASH MEMO',
+              40
+            );
+            const targetRef = doc(db, 'workspaces', workspaceId, 'bills', safeBillId);
             batch.set(targetRef, {
-              ownerId: uid,
+              ownerId: resolvedUid,
               workspaceId,
               templateId: mapped.templateId,
-              billNumber: clampStr(mapped.billNumber, 40),
-              billDate: clampStr(mapped.billDate, 20),
-              docTitle: clampStr(mapped.docTitle, 80),
+              billNumber: safeBillNumber,
+              billDate: safeBillDate,
+              docTitle: safeDocTitle,
               customerName: clampStr(mapped.customerName, 300),
               customerGstin: clampStr(mapped.customerGstin, 30),
-              currencySymbol: clampStr(mapped.currencySymbol || '₹', 5),
+              currencySymbol: clampStr(String(mapped.currencySymbol ?? '').trim() || '₹', 5),
               items: safeItems,
               subtotal: clampNum(mapped.subtotal, 0, 1000000000),
               discountEnabled: Boolean(mapped.discountEnabled),
@@ -445,15 +498,15 @@ export async function loadSharedWorkspace(
               gstMode: mapped.gstMode === 'IGST' ? 'IGST' : 'CGST_SGST',
               gstRate: clampNum(mapped.gstRate, 0, 100),
               gstAmount: clampNum(mapped.gstAmount, 0, 1000000000),
-              roundOff: clampNum(mapped.roundOff, -100, 100),
+              roundOff: clampNum(mapped.roundOff, -1, 1),
               grandTotal: clampNum(mapped.grandTotal, 0, 1000000000),
               amountInWords: clampStr(mapped.amountInWords || '', 300),
               showWords: Boolean(mapped.showWords),
               showSignature: Boolean(mapped.showSignature),
               pageCount: Math.max(1, Math.min(20, Math.round(mapped.pageCount || 1))),
               notes: clampStr(mapped.notes || '', 300),
-              createdByEmail: normalizedEmail,
-              updatedByEmail: normalizedEmail,
+              createdByEmail: actorEmailSafe,
+              updatedByEmail: actorEmailSafe,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
@@ -572,6 +625,127 @@ function mapBillDoc(
   };
 }
 
+const PROFILE_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'workspaceId',
+  'templateId',
+  'logoId',
+  'businessName',
+  'businessLine1',
+  'businessLine2',
+  'tagline',
+  'proprietor',
+  'address',
+  'phone',
+  'email',
+  'bankName',
+  'accountNo',
+  'ifsc',
+  'gstin',
+  'terms',
+  'defaultTitle',
+  'billPrefix',
+  'nextBillNumber',
+  'padDigits',
+  'currencySymbol',
+  'defaultGstEnabled',
+  'defaultGstRate',
+  'defaultGstMode',
+  'defaultShowWords',
+  'defaultShowSignature',
+  'signatureWidth',
+  'signatureOffsetY',
+  'useCustomHeader',
+  'upiId',
+  'upiName',
+  'defaultShowUpiQr',
+  'updatedByEmail',
+  'createdAt',
+  'updatedAt',
+]);
+
+function isExistingProfileValidForFastUpdate(
+  p: Record<string, unknown>,
+  workspaceId: FirmWorkspaceId,
+  expectedLogoId: string,
+  expectedBillPrefix: string
+): boolean {
+  return (
+    Object.keys(p).every((k) => PROFILE_ALLOWED_KEYS.has(k)) &&
+    typeof p.ownerId === 'string' &&
+    /^[a-zA-Z0-9_\-]{1,128}$/.test(p.ownerId) &&
+    p.workspaceId === workspaceId &&
+    typeof p.templateId === 'string' &&
+    normalizeTemplateId(p.templateId, 'original') === p.templateId &&
+    p.logoId === expectedLogoId &&
+    typeof p.businessName === 'string' &&
+    p.businessName.length >= 1 &&
+    p.businessName.length <= 100 &&
+    typeof p.businessLine1 === 'string' &&
+    p.businessLine1.length <= 50 &&
+    typeof p.businessLine2 === 'string' &&
+    p.businessLine2.length <= 50 &&
+    typeof p.tagline === 'string' &&
+    p.tagline.length <= 120 &&
+    typeof p.proprietor === 'string' &&
+    p.proprietor.length <= 100 &&
+    typeof p.address === 'string' &&
+    p.address.length <= 200 &&
+    typeof p.phone === 'string' &&
+    p.phone.length <= 40 &&
+    typeof p.email === 'string' &&
+    p.email.length <= 120 &&
+    typeof p.bankName === 'string' &&
+    p.bankName.length <= 100 &&
+    typeof p.accountNo === 'string' &&
+    p.accountNo.length <= 50 &&
+    typeof p.ifsc === 'string' &&
+    p.ifsc.length <= 20 &&
+    typeof p.gstin === 'string' &&
+    p.gstin.length <= 30 &&
+    Array.isArray(p.terms) &&
+    p.terms.length <= 8 &&
+    p.terms.every((t) => typeof t === 'string' && t.length <= 220) &&
+    typeof p.defaultTitle === 'string' &&
+    p.defaultTitle.length >= 1 &&
+    p.defaultTitle.length <= 40 &&
+    p.billPrefix === expectedBillPrefix &&
+    typeof p.nextBillNumber === 'number' &&
+    Number.isInteger(p.nextBillNumber) &&
+    p.nextBillNumber >= 1 &&
+    p.nextBillNumber <= 99999999 &&
+    typeof p.padDigits === 'number' &&
+    Number.isInteger(p.padDigits) &&
+    p.padDigits >= 1 &&
+    p.padDigits <= 8 &&
+    typeof p.currencySymbol === 'string' &&
+    p.currencySymbol.length >= 1 &&
+    p.currencySymbol.length <= 5 &&
+    typeof p.defaultGstEnabled === 'boolean' &&
+    typeof p.defaultGstRate === 'number' &&
+    p.defaultGstRate >= 0 &&
+    p.defaultGstRate <= 100 &&
+    (p.defaultGstMode === 'CGST_SGST' || p.defaultGstMode === 'IGST') &&
+    typeof p.defaultShowWords === 'boolean' &&
+    typeof p.defaultShowSignature === 'boolean' &&
+    typeof p.signatureWidth === 'number' &&
+    p.signatureWidth >= 60 &&
+    p.signatureWidth <= 280 &&
+    typeof p.signatureOffsetY === 'number' &&
+    p.signatureOffsetY >= -40 &&
+    p.signatureOffsetY <= 40 &&
+    typeof p.useCustomHeader === 'boolean' &&
+    (!('upiId' in p) || (typeof p.upiId === 'string' && p.upiId.length <= 100)) &&
+    (!('upiName' in p) || (typeof p.upiName === 'string' && p.upiName.length <= 100)) &&
+    (!('defaultShowUpiQr' in p) || typeof p.defaultShowUpiQr === 'boolean') &&
+    typeof p.updatedByEmail === 'string' &&
+    p.updatedByEmail.length >= 1 &&
+    p.updatedByEmail.length <= 120 &&
+    p.createdAt instanceof Timestamp &&
+    p.updatedAt instanceof Timestamp
+  );
+}
+
 export async function saveBusinessProfile(
   uid: string,
   actorEmail: string,
@@ -580,14 +754,23 @@ export async function saveBusinessProfile(
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/settings/profile`;
   const ref = doc(db, 'workspaces', workspaceId, 'settings', 'profile');
+  const resolvedUid = resolveActorUid(uid);
+  const resolvedEmail = resolveActorEmail(actorEmail);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
-        tx.set(ref, buildProfilePayload(workspaceId, uid, actorEmail, profile, true));
+        tx.set(ref, buildProfilePayload(workspaceId, resolvedUid, resolvedEmail, profile, true));
       } else {
-        const existingOwner = String(snap.data().ownerId || uid);
-        tx.update(ref, buildProfilePayload(workspaceId, existingOwner, actorEmail, profile, false));
+        const existingData = snap.data();
+        const existingOwner =
+          typeof existingData.ownerId === 'string' && existingData.ownerId
+            ? existingData.ownerId
+            : resolvedUid;
+        tx.update(
+          ref,
+          buildProfilePayload(workspaceId, existingOwner, resolvedEmail, profile, false)
+        );
       }
     });
   } catch (error) {
@@ -612,14 +795,15 @@ export async function saveSignatureAsset(
   ) {
     throw new Error('Signature image is invalid or exceeds the 95 KB database limit.');
   }
-  const normalizedEmail = normalizeEmail(actorEmail);
+  const resolvedUid = resolveActorUid(uid);
+  const normalizedEmail = resolveActorEmail(actorEmail);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       const safeFileName = clampStr(fileName || 'signature.png', 120);
       if (!snap.exists()) {
         tx.set(ref, {
-          ownerId: sanitizeDocId(uid, 'user'),
+          ownerId: resolvedUid,
           workspaceId,
           dataUrl: trimmedUrl,
           fileName: safeFileName,
@@ -660,8 +844,8 @@ export async function saveSharedBill(
 ): Promise<{ billId: string; nextBillNumber: number; savedBill: SavedBill }> {
   const firm = getFirmConfig(workspaceId);
   const isNew = !draft.id;
-  const normalizedEmail = normalizeEmail(actorEmail);
-  const safeUid = sanitizeDocId(uid, 'user');
+  const normalizedEmail = resolveActorEmail(actorEmail);
+  const resolvedUid = resolveActorUid(uid);
   const billId = sanitizeDocId(draft.id || '', 'bill');
   const billPath = `workspaces/${workspaceId}/bills/${billId}`;
   const billRef = doc(db, 'workspaces', workspaceId, 'bills', billId);
@@ -744,7 +928,7 @@ export async function saveSharedBill(
   };
 
   let resultingNextSeq = Math.max(BILL_FY_START_SEQUENCE, currentProfile.nextBillNumber || BILL_FY_START_SEQUENCE);
-  let storedOwnerId = safeUid;
+  let storedOwnerId = resolvedUid;
   let storedCreatorEmail = normalizedEmail;
   const currentFyCode = getIndianFinancialYearCode();
   const savedBillFyMatch =
@@ -758,7 +942,7 @@ export async function saveSharedBill(
       if (isNew) {
         const profileSnap = docType === 'bill' ? await tx.get(profileRef) : null;
         tx.set(billRef, {
-          ownerId: safeUid,
+          ownerId: resolvedUid,
           workspaceId,
           createdByEmail: normalizedEmail,
           createdAt: serverTimestamp(),
@@ -773,23 +957,14 @@ export async function saveSharedBill(
             savedCurrentFySeq !== null && Number.isFinite(savedCurrentFySeq)
               ? Math.min(99999999, Math.max(baselineSeq, savedCurrentFySeq + 1))
               : baselineSeq;
-          const hasAllRequiredProfileFields =
-            typeof existingProfile.ownerId === 'string' &&
-            existingProfile.workspaceId === workspaceId &&
-            typeof existingProfile.templateId === 'string' &&
-            typeof existingProfile.businessName === 'string' &&
-            typeof existingProfile.businessLine1 === 'string' &&
-            typeof existingProfile.businessLine2 === 'string' &&
-            typeof existingProfile.defaultTitle === 'string' &&
-            typeof existingProfile.signatureWidth === 'number' &&
-            typeof existingProfile.signatureOffsetY === 'number' &&
-            typeof existingProfile.useCustomHeader === 'boolean' &&
-            existingProfile.createdAt instanceof Timestamp;
 
           if (
-            hasAllRequiredProfileFields &&
-            existingProfile.logoId === firm.logoId &&
-            existingProfile.billPrefix === firm.billPrefix
+            isExistingProfileValidForFastUpdate(
+              existingProfile,
+              workspaceId,
+              firm.logoId,
+              firm.billPrefix
+            )
           ) {
             tx.update(profileRef, {
               nextBillNumber: resultingNextSeq,
@@ -797,10 +972,10 @@ export async function saveSharedBill(
               updatedAt: serverTimestamp(),
             });
           } else {
-            const existingOwner = sanitizeDocId(
-              String(existingProfile.ownerId || safeUid),
-              'user'
-            );
+            const existingOwner =
+              typeof existingProfile.ownerId === 'string' && existingProfile.ownerId
+                ? existingProfile.ownerId
+                : resolvedUid;
             const healed = parseProfileData(existingProfile, existingOwner, workspaceId);
             tx.update(
               profileRef,
@@ -828,7 +1003,7 @@ export async function saveSharedBill(
             profileRef,
             buildProfilePayload(
               workspaceId,
-              safeUid,
+              resolvedUid,
               normalizedEmail,
               {
                 ...currentProfile,
@@ -845,7 +1020,7 @@ export async function saveSharedBill(
         const existingSnap = await tx.get(billRef);
         if (!existingSnap.exists()) {
           tx.set(billRef, {
-            ownerId: safeUid,
+            ownerId: resolvedUid,
             workspaceId,
             createdByEmail: normalizedEmail,
             createdAt: serverTimestamp(),
@@ -853,7 +1028,7 @@ export async function saveSharedBill(
           });
         } else {
           const ed = existingSnap.data();
-          storedOwnerId = String(ed.ownerId || safeUid);
+          storedOwnerId = String(ed.ownerId || resolvedUid);
           storedCreatorEmail = String(ed.createdByEmail || normalizedEmail);
           tx.update(billRef, mutableFields);
         }
@@ -929,7 +1104,7 @@ export async function updateBillPaymentStatus(
       tx.update(ref, {
         paymentStatus,
         paidAmount: clampNum(paidAmount, 0, 1000000000),
-        updatedByEmail: normalizeEmail(actorEmail),
+        updatedByEmail: resolveActorEmail(actorEmail),
         updatedAt: serverTimestamp(),
       });
     });
@@ -955,7 +1130,7 @@ export async function updateQuoteStatus(
       }
       tx.update(ref, {
         quoteStatus,
-        updatedByEmail: normalizeEmail(actorEmail),
+        updatedByEmail: resolveActorEmail(actorEmail),
         updatedAt: serverTimestamp(),
       });
     });
@@ -984,8 +1159,8 @@ export async function saveWorkspaceCustomer(
   workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<SavedCustomer> {
   const isNew = !customer.id;
-  const normalizedEmail = normalizeEmail(actorEmail);
-  const safeUid = sanitizeDocId(uid, 'user');
+  const normalizedEmail = resolveActorEmail(actorEmail);
+  const resolvedUid = resolveActorUid(uid);
   const customerId = sanitizeDocId(customer.id || '', 'cust');
   const path = `workspaces/${workspaceId}/customers/${customerId}`;
   const ref = doc(db, 'workspaces', workspaceId, 'customers', customerId);
@@ -996,13 +1171,13 @@ export async function saveWorkspaceCustomer(
     throw new Error('Customer name is required.');
   }
 
-  let storedOwner = safeUid;
+  let storedOwner = resolvedUid;
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         tx.set(ref, {
-          ownerId: safeUid,
+          ownerId: resolvedUid,
           workspaceId,
           name: cleanName,
           phone: cleanPhone,
@@ -1012,7 +1187,7 @@ export async function saveWorkspaceCustomer(
           updatedAt: serverTimestamp(),
         });
       } else {
-        storedOwner = String(snap.data().ownerId || safeUid);
+        storedOwner = String(snap.data().ownerId || resolvedUid);
         tx.update(ref, {
           name: cleanName,
           phone: cleanPhone,
@@ -1059,8 +1234,8 @@ export async function saveWorkspacePreset(
   workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<ServicePreset> {
   const isNew = !preset.id;
-  const normalizedEmail = normalizeEmail(actorEmail);
-  const safeUid = sanitizeDocId(uid, 'user');
+  const normalizedEmail = resolveActorEmail(actorEmail);
+  const resolvedUid = resolveActorUid(uid);
   const presetId = sanitizeDocId(preset.id || '', 'preset');
   const path = `workspaces/${workspaceId}/presets/${presetId}`;
   const ref = doc(db, 'workspaces', workspaceId, 'presets', presetId);
@@ -1071,13 +1246,13 @@ export async function saveWorkspacePreset(
     throw new Error('Preset description is required.');
   }
 
-  let storedOwner = safeUid;
+  let storedOwner = resolvedUid;
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         tx.set(ref, {
-          ownerId: safeUid,
+          ownerId: resolvedUid,
           workspaceId,
           description: cleanDescription,
           defaultQty: cleanQty,
@@ -1087,7 +1262,7 @@ export async function saveWorkspacePreset(
           updatedAt: serverTimestamp(),
         });
       } else {
-        storedOwner = String(snap.data().ownerId || safeUid);
+        storedOwner = String(snap.data().ownerId || resolvedUid);
         tx.update(ref, {
           description: cleanDescription,
           defaultQty: cleanQty,
@@ -1190,8 +1365,8 @@ export async function saveWorkspaceReceipt(
   updatedBillPayments: { billId: string; paymentStatus: PaymentStatus; paidAmount: number }[];
 }> {
   const firm = getFirmConfig(workspaceId);
-  const safeUid = sanitizeDocId(uid, 'user');
-  const normalizedEmail = normalizeEmail(actorEmail);
+  const resolvedUid = resolveActorUid(uid);
+  const normalizedEmail = resolveActorEmail(actorEmail);
   const isNew = !draft.id;
   const receiptId = sanitizeDocId(draft.id || '', 'rcpt');
   const receiptPath = `workspaces/${workspaceId}/receipts/${receiptId}`;
@@ -1242,7 +1417,7 @@ export async function saveWorkspaceReceipt(
     updatedAt: serverTimestamp(),
   };
 
-  let storedOwnerId = safeUid;
+  let storedOwnerId = resolvedUid;
   let storedCreatorEmail = normalizedEmail;
   let updatedBillPayment: { billId: string; paymentStatus: PaymentStatus; paidAmount: number } | undefined;
   const updatedBillPayments: { billId: string; paymentStatus: PaymentStatus; paidAmount: number }[] = [];
@@ -1276,14 +1451,14 @@ export async function saveWorkspaceReceipt(
       // Write phase
       if (!isEditing) {
         tx.set(receiptRef, {
-          ownerId: safeUid,
+          ownerId: resolvedUid,
           workspaceId,
           createdByEmail: normalizedEmail,
           createdAt: serverTimestamp(),
           ...mutableFields,
         });
       } else if (prevData) {
-        storedOwnerId = String(prevData.ownerId || safeUid);
+        storedOwnerId = String(prevData.ownerId || resolvedUid);
         storedCreatorEmail = String(prevData.createdByEmail || normalizedEmail);
         tx.update(receiptRef, mutableFields);
       }
@@ -1404,7 +1579,7 @@ export async function deleteWorkspaceReceipt(
   const safeReceiptId = sanitizeDocId(receiptId, 'rcpt');
   const path = `workspaces/${workspaceId}/receipts/${safeReceiptId}`;
   const receiptRef = doc(db, 'workspaces', workspaceId, 'receipts', safeReceiptId);
-  const normalizedEmail = normalizeEmail(actorEmail);
+  const normalizedEmail = resolveActorEmail(actorEmail);
   let updatedBillPayment: { billId: string; paymentStatus: PaymentStatus; paidAmount: number } | undefined;
 
   try {
@@ -1661,8 +1836,8 @@ export async function saveWorkspaceBusinessCard(
   workspaceId: FirmWorkspaceId = SHARED_WORKSPACE_ID
 ): Promise<SavedBusinessCard> {
   const firm = getFirmConfig(workspaceId);
-  const safeUid = sanitizeDocId(uid, 'user');
-  const normalizedEmail = normalizeEmail(actorEmail);
+  const resolvedUid = resolveActorUid(uid);
+  const normalizedEmail = resolveActorEmail(actorEmail);
   const isNew = !draft.id;
   const cardId = sanitizeDocId(draft.id || '', 'card');
   const cardPath = `workspaces/${workspaceId}/businessCards/${cardId}`;
@@ -1705,7 +1880,7 @@ export async function saveWorkspaceBusinessCard(
     updatedAt: serverTimestamp(),
   };
 
-  let storedOwnerId = safeUid;
+  let storedOwnerId = resolvedUid;
   let storedCreatorEmail = normalizedEmail;
   let storedCreatedAtMs = draft.createdAtMs || Date.now();
 
@@ -1714,7 +1889,7 @@ export async function saveWorkspaceBusinessCard(
       const existingSnap = await tx.get(cardRef);
       if (!existingSnap.exists()) {
         tx.set(cardRef, {
-          ownerId: safeUid,
+          ownerId: resolvedUid,
           workspaceId,
           createdByEmail: normalizedEmail,
           createdAt: serverTimestamp(),
@@ -1722,7 +1897,7 @@ export async function saveWorkspaceBusinessCard(
         });
       } else {
         const ed = existingSnap.data();
-        storedOwnerId = String(ed.ownerId || safeUid);
+        storedOwnerId = String(ed.ownerId || resolvedUid);
         storedCreatorEmail = String(ed.createdByEmail || normalizedEmail);
         storedCreatedAtMs = toMillis(ed.createdAt) || storedCreatedAtMs;
         tx.update(cardRef, mutableFields);

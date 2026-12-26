@@ -5,6 +5,7 @@ import {
   FirmWorkspaceId,
 } from '../types/billing';
 import { getFirmConfig } from './firms';
+import { formatSingleLineAddress, joinAddressLines, splitAddressLines } from './addressLines';
 
 export interface CardTemplateOption {
   id: BusinessCardTemplateId;
@@ -94,7 +95,7 @@ export function createDefaultBusinessCardDraft(
     altPhone: '',
     email: (profile.email || firm.email || '').trim(),
     website: '',
-    address: (profile.address || '').trim(),
+    address: joinAddressLines(...splitAddressLines(profile.address), { trimEmpty: true }),
     gstin: (profile.gstin || '').trim(),
     services: firm.services.map((s) => s.label).slice(0, 6),
     cardSideMode: 'front-back',
@@ -157,8 +158,9 @@ export function buildVCardString(card: BusinessCardDraft): string {
       }
     }
   }
-  if (card.address.trim()) {
-    lines.push(`ADR;TYPE=WORK:;;${escapeVCard(card.address)};;;;`);
+  const singleLineAddr = formatSingleLineAddress(card.address);
+  if (singleLineAddr) {
+    lines.push(`ADR;TYPE=WORK:;;${escapeVCard(singleLineAddr)};;;;`);
   }
   lines.push('END:VCARD');
   return lines.join('\r\n');
@@ -185,7 +187,8 @@ export function buildWhatsAppCardShareUrl(card: BusinessCardDraft, targetPhone?:
   if (card.altPhone.trim()) lines.push(`Alt: ${card.altPhone.trim()}`);
   if (card.email.trim()) lines.push(`Email: ${card.email.trim()}`);
   if (card.website.trim()) lines.push(`Web: ${card.website.trim()}`);
-  if (card.address.trim()) lines.push(`Address: ${card.address.trim()}`);
+  const singleLineAddr = formatSingleLineAddress(card.address);
+  if (singleLineAddr) lines.push(`Address: ${singleLineAddr}`);
   if (card.gstin.trim()) lines.push(`GSTIN: ${card.gstin.trim()}`);
   const activeServices = card.services.map((s) => s.trim()).filter(Boolean);
   if (activeServices.length > 0) {

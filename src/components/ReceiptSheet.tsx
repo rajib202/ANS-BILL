@@ -19,6 +19,8 @@ import {
   PAYMENT_MODE_LABELS,
 } from '../lib/defaults';
 import { FirmConfig } from '../lib/firms';
+import { formatSingleLineAddress } from '../lib/addressLines';
+import { DcgWordmark, isDefaultDcgName } from './BrandWordmark';
 
 interface ReceiptSheetSetProps {
   receipt: ReceiptDraft;
@@ -103,35 +105,96 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
 
       {/* Header row (70px) — generous breathing room, zero voucher-size text */}
       <div className="h-[70px] shrink-0 px-7 py-2 flex items-center justify-between gap-5 border-b border-slate-200">
-        <div className="flex items-center gap-3.5 min-w-0 flex-1">
-          <div className="h-[46px] w-[60px] shrink-0 flex items-center justify-center">
-            <img
-              src={logoSrc}
-              alt={firmDisplayName}
-              className="max-h-[46px] max-w-[60px] object-contain mix-blend-multiply"
-            />
-          </div>
-          <div className="min-w-0 flex-1 flex flex-col justify-center gap-[2px]">
+        {firm.fullLogoOnlyOnDocs ? (
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <div className="h-[50px] w-[204px] shrink-0 flex items-center justify-start">
+              <img
+                src={logoSrc}
+                alt={firmDisplayName}
+                className="w-full h-full object-contain object-left mix-blend-multiply select-none"
+                draggable={false}
+              />
+            </div>
             <div
-              className="font-extrabold tracking-tight leading-[1.22] truncate"
-              style={{ color: accentPrimary, fontSize: `${firmNameFontSize}px` }}
+              className="min-w-0 flex-1 flex flex-col justify-center gap-[3px] pl-3 border-l-2"
+              style={{ borderColor: accentSecondary }}
             >
-              {firmDisplayName}
-            </div>
-            {profile.tagline && (
-              <div
-                className="text-[9.3px] font-semibold italic leading-[1.3] truncate pl-2 border-l-2"
-                style={{ color: accentPrimary, borderColor: accentSecondary }}
-              >
-                {profile.tagline}
+              {profile.tagline && (
+                <div
+                  className="text-[9.3px] font-semibold italic leading-[1.3] truncate"
+                  style={{ color: accentPrimary }}
+                >
+                  {profile.tagline}
+                </div>
+              )}
+              <div className="text-[9px] text-slate-500 leading-[1.3] truncate">
+                {contactBits.join('  ·  ')}
+                {profile.gstin ? `  ·  GSTIN: ${profile.gstin}` : ''}
               </div>
-            )}
-            <div className="text-[9px] text-slate-500 leading-[1.3] truncate">
-              {contactBits.join('  ·  ')}
-              {profile.gstin ? `  ·  GSTIN: ${profile.gstin}` : ''}
             </div>
           </div>
-        </div>
+        ) : firm.id === 'dcg' && isDefaultDcgName(firmDisplayName) ? (
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <div className="h-[48px] w-[142px] shrink-0 flex items-center justify-start">
+              <img
+                src={logoSrc}
+                alt="DCG"
+                className="w-full h-full object-contain object-left mix-blend-multiply select-none"
+                draggable={false}
+              />
+            </div>
+            <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3px]">
+              <DcgWordmark
+                surface="light-surface"
+                heightPx={19}
+                maxWidth="280px"
+                align="left"
+              />
+              {profile.tagline && (
+                <div
+                  className="text-[9px] font-semibold italic leading-[1.28] truncate pl-2 border-l-2"
+                  style={{ color: accentPrimary, borderColor: accentSecondary }}
+                >
+                  {profile.tagline}
+                </div>
+              )}
+              <div className="text-[8.8px] text-slate-500 leading-[1.28] truncate">
+                {contactBits.join('  ·  ')}
+                {profile.gstin ? `  ·  GSTIN: ${profile.gstin}` : ''}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <div className="h-[46px] w-[60px] shrink-0 flex items-center justify-center">
+              <img
+                src={logoSrc}
+                alt={firmDisplayName}
+                className="max-h-[46px] max-w-[60px] object-contain mix-blend-multiply"
+              />
+            </div>
+            <div className="min-w-0 flex-1 flex flex-col justify-center gap-[2px]">
+              <div
+                className="font-extrabold tracking-tight leading-[1.22] truncate"
+                style={{ color: accentPrimary, fontSize: `${firmNameFontSize}px` }}
+              >
+                {firmDisplayName}
+              </div>
+              {profile.tagline && (
+                <div
+                  className="text-[9.3px] font-semibold italic leading-[1.3] truncate pl-2 border-l-2"
+                  style={{ color: accentPrimary, borderColor: accentSecondary }}
+                >
+                  {profile.tagline}
+                </div>
+              )}
+              <div className="text-[9px] text-slate-500 leading-[1.3] truncate">
+                {contactBits.join('  ·  ')}
+                {profile.gstin ? `  ·  GSTIN: ${profile.gstin}` : ''}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="shrink-0 text-right flex flex-col items-end justify-center gap-1.5">
           <div
@@ -350,12 +413,27 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
 
           {/* Authorized Signatory + Stamp */}
           <div className="text-center flex flex-col items-center justify-end mt-2">
-            <div
-              className="font-bold uppercase tracking-wide truncate max-w-full leading-[1.28]"
-              style={{ color: accentPrimary, fontSize: `${signatoryFirmFontSize}px` }}
-            >
-              For {firmDisplayName}
-            </div>
+            {firm.id === 'dcg' && isDefaultDcgName(firmDisplayName) ? (
+              <div className="flex items-center justify-center gap-1 max-w-full leading-[1.28]">
+                <span className="font-semibold text-[9.2px] shrink-0" style={{ color: accentPrimary }}>
+                  For
+                </span>
+                <DcgWordmark
+                  surface="light-surface"
+                  heightPx={10}
+                  maxWidth="185px"
+                  align="left"
+                  className="inline-block shrink-0"
+                />
+              </div>
+            ) : (
+              <div
+                className="font-bold uppercase tracking-wide truncate max-w-full leading-[1.28]"
+                style={{ color: accentPrimary, fontSize: `${signatoryFirmFontSize}px` }}
+              >
+                For {firmDisplayName}
+              </div>
+            )}
             <div className="h-[68px] w-full flex items-center justify-center my-1">
               {receipt.showStamp && (
                 <img
@@ -377,9 +455,15 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
         <span className="truncate font-medium">
           Thank you for your payment · Subject to Dibrugarh jurisdiction
         </span>
-        <span className="truncate text-right max-w-[52%]">
-          {profile.address || ''}
-        </span>
+        {(() => {
+          const formattedAddress = formatSingleLineAddress(profile.address);
+          if (!formattedAddress) return null;
+          return (
+            <span className="truncate text-right max-w-[52%]">
+              {formattedAddress}
+            </span>
+          );
+        })()}
       </div>
     </div>
   );

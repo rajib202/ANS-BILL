@@ -22,7 +22,9 @@ export interface FirmConfig {
   billPrefix: string;
   logoId: LogoId;
   logoSrc: string;
+  iconLogoSrc: string;
   logoIsSquare: boolean;
+  fullLogoOnlyOnDocs?: boolean;
   tagline: string;
   taglinePresets: string[];
   categoryLabel: string;
@@ -70,6 +72,7 @@ export const FIRMS: FirmConfig[] = [
     billPrefix: 'ANS',
     logoId: 'apex-prism',
     logoSrc: '/assets/bill/logos/apex_prism.png',
+    iconLogoSrc: '/assets/bill/logos/apex_prism.png',
     logoIsSquare: true,
     tagline: 'Powering Connectivity, Security & Smart IT Solutions',
     taglinePresets: [
@@ -115,8 +118,10 @@ export const FIRMS: FirmConfig[] = [
     email: 'aquapets.dbr@gmail.com',
     billPrefix: 'APD',
     logoId: 'aqua-pets',
-    logoSrc: '/assets/bill/logos/aqua_pets.jpg',
+    logoSrc: '/assets/bill/logos/aqua_pets_full.png',
+    iconLogoSrc: '/assets/aistudio/1798251762864_4b08789f.png',
     logoIsSquare: false,
+    fullLogoOnlyOnDocs: true,
     tagline: 'Curated Aquatics, Custom Habitats & Exotic Companions',
     taglinePresets: [
       'Curated Aquatics, Custom Habitats & Exotic Companions',
@@ -161,7 +166,8 @@ export const FIRMS: FirmConfig[] = [
     email: 'rajibhussaindbr@gmail.com',
     billPrefix: 'DCG',
     logoId: 'dcg',
-    logoSrc: '/assets/bill/logos/dcg.jpg',
+    logoSrc: '/assets/bill/logos/dcg_mark.png',
+    iconLogoSrc: '/assets/bill/logos/dcg_mark.png',
     logoIsSquare: false,
     tagline: 'Precision Automotive Wraps & Architectural Signage',
     taglinePresets: [
@@ -207,7 +213,8 @@ export const FIRMS: FirmConfig[] = [
     email: 'prokritsolutions@gmail.com',
     billPrefix: 'PS',
     logoId: 'prokrit',
-    logoSrc: '/assets/bill/logos/prokrit.jpg',
+    logoSrc: '/assets/bill/logos/prokrit_mark.png',
+    iconLogoSrc: '/assets/bill/logos/prokrit_mark.png',
     logoIsSquare: true,
     tagline: 'Integrated Power, Surveillance & Digital Engineering',
     taglinePresets: [

@@ -9,9 +9,11 @@ import {
   getIndianFinancialYearCode,
 } from '../lib/defaults';
 import { buildDefaultProfileForFirm, FirmConfig } from '../lib/firms';
+import { joinAddressLines, splitAddressLines } from '../lib/addressLines';
 import { compressSignatureImage } from '../lib/imageUtils';
 import { MiniThemeThumbnail } from './BillThemeGraphics';
 import { SwipeCarousel } from './SwipeCarousel';
+import { DcgWordmark, isDefaultDcgName } from './BrandWordmark';
 
 interface SettingsViewProps {
   profile: BusinessProfile;
@@ -174,18 +176,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       form.businessName.trim() ||
       [form.businessLine1.trim(), form.businessLine2.trim()].filter(Boolean).join(' ') ||
       firm.upperName;
+    const [addrL1, addrL2] = splitAddressLines(form.address);
+    const cleanAddress = joinAddressLines(addrL1, addrL2, { trimEmpty: true });
     const isModifiedFromDefault =
       form.businessLine1.trim() !== baseProfile.businessLine1 ||
       form.businessLine2.trim() !== baseProfile.businessLine2 ||
       form.tagline.trim() !== baseProfile.tagline ||
       form.proprietor.trim() !== baseProfile.proprietor ||
-      form.address.trim() !== baseProfile.address ||
+      cleanAddress !== baseProfile.address ||
       form.phone.trim() !== baseProfile.phone ||
       form.email.trim() !== baseProfile.email ||
       form.gstin.trim() !== '';
 
     await onSaveProfile({
       ...form,
+      address: cleanAddress,
       logoId: firm.logoId,
       billPrefix: firm.billPrefix,
       padDigits: 3,
@@ -202,9 +207,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <form onSubmit={handleSubmit} className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-6 sm:space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            {firm.name} Settings
-          </h1>
+          {firm.id === 'dcg' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <DcgWordmark surface="light-surface" heightPx={19} maxWidth="260px" align="left" />
+              <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                Settings
+              </span>
+            </div>
+          ) : (
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              {firm.name} Settings
+            </h1>
+          )}
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Scoped strictly to <strong>{firm.name}</strong> and applied immediately to your A4 bills.
           </p>
@@ -418,16 +432,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-full px-3 py-2 text-sm font-mono uppercase bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
             />
           </div>
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 mb-1">Address</label>
-            <input
-              type="text"
-              maxLength={200}
-              value={form.address}
-              onChange={(e) => patch({ address: e.target.value })}
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
-            />
-          </div>
+          {(() => {
+            const [addrLine1, addrLine2] = splitAddressLines(form.address);
+            return (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Address Line 1
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={addrLine1}
+                    onChange={(e) =>
+                      patch({ address: joinAddressLines(e.target.value, addrLine2) })
+                    }
+                    placeholder="Street / locality / building"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Address Line 2 (optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={99}
+                    value={addrLine2}
+                    onChange={(e) =>
+                      patch({ address: joinAddressLines(addrLine1, e.target.value) })
+                    }
+                    placeholder="City, state, PIN code"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30"
+                  />
+                </div>
+              </>
+            );
+          })()}
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Mobile Number</label>
             <input
@@ -745,9 +786,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="border border-slate-200 rounded-lg bg-[#F8FAFC] p-5 flex flex-col items-center justify-between text-center min-h-[214px] gap-3">
-            <div className="text-xs text-slate-800 whitespace-nowrap">
-              For <strong className="uppercase">{form.businessName || firm.upperName}</strong>
-            </div>
+            {firm.id === 'dcg' && isDefaultDcgName(form.businessName || firm.upperName) ? (
+              <div className="text-xs text-slate-800 flex items-center justify-center gap-1 whitespace-nowrap">
+                <span>For</span>
+                <DcgWordmark surface="light-surface" heightPx={11} maxWidth="195px" align="left" />
+              </div>
+            ) : (
+              <div className="text-xs text-slate-800 whitespace-nowrap">
+                For <strong className="uppercase">{form.businessName || firm.upperName}</strong>
+              </div>
+            )}
             <div className="h-32 flex items-center justify-center w-full">
               {signature?.dataUrl || firm.hasDefaultStamp ? (
                 <img
@@ -980,7 +1028,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {userEmail}
             </p>
             <p className="text-xs text-slate-500 mt-0.5">
-              Access is restricted strictly to the authorized owner Google account.
+              Access is restricted strictly to the 4 approved business Google accounts.
             </p>
           </div>
         </div>

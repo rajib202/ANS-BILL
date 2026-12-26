@@ -1,6 +1,8 @@
 import React from 'react';
 import { BillTemplateId, BusinessProfile } from '../types/billing';
 import { FirmConfig, getFirmConfig } from '../lib/firms';
+import { getFilledAddressLines } from '../lib/addressLines';
+import { DcgWordmark, isDefaultDcgName } from './BrandWordmark';
 
 function LocationIcon({ color }: { color: string }) {
   return (
@@ -49,15 +51,27 @@ function ContactBlock({
           </span>
         </div>
       )}
-      {profile.address && (
-        <div
-          className="flex items-center gap-1.5"
-          style={{ fontSize: '9.8px', lineHeight: 1.34, color: textColor }}
-        >
-          <LocationIcon color={iconColor} />
-          <span className="truncate">{profile.address}</span>
-        </div>
-      )}
+      {(() => {
+        const addressLines = getFilledAddressLines(profile.address);
+        if (addressLines.length === 0) return null;
+        return (
+          <div
+            className="flex items-start gap-1.5"
+            style={{ fontSize: '9.8px', lineHeight: 1.32, color: textColor }}
+          >
+            <div className="shrink-0 mt-[2px]">
+              <LocationIcon color={iconColor} />
+            </div>
+            <div className="flex flex-col min-w-0">
+              {addressLines.map((line, i) => (
+                <span key={i} className="truncate">
+                  {line}
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
       {profile.phone && (
         <div
           className="flex items-center gap-1.5"
@@ -85,6 +99,184 @@ function ContactBlock({
   );
 }
 
+function HeaderBrandLockup({
+  firm,
+  profile,
+  line1,
+  line2,
+  line1Color,
+  line2Color,
+  taglineColor,
+  taglineBorderColor,
+  dcgWordmarkSurface = 'light-surface',
+  framedDarkBadge = false,
+  badgeBorderColor,
+}: {
+  firm: FirmConfig;
+  profile: BusinessProfile;
+  line1: string;
+  line2: string;
+  line1Color: string;
+  line2Color: string;
+  taglineColor: string;
+  taglineBorderColor: string;
+  dcgWordmarkSurface?: 'light-surface' | 'dark-surface';
+  framedDarkBadge?: boolean;
+  badgeBorderColor?: string;
+}) {
+  const logoWidth = firm.logoIsSquare ? '68px' : '124px';
+  const logoHeight = '64px';
+
+  // Aquapets Invoices & Quotes: full AQUAPETS DIBRUGARH lockup ONLY (no duplicate firm name text)
+  if (firm.fullLogoOnlyOnDocs) {
+    return (
+      <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
+        <div
+          className={`shrink-0 flex items-center justify-center ${
+            framedDarkBadge ? 'rounded-xl px-2.5 py-1.5 bg-white' : ''
+          }`}
+          style={{
+            width: framedDarkBadge ? '212px' : '226px',
+            height: framedDarkBadge ? '68px' : '72px',
+            ...(framedDarkBadge && badgeBorderColor
+              ? { border: `1.5px solid ${badgeBorderColor}` }
+              : {}),
+          }}
+        >
+          <img
+            src={firm.logoSrc}
+            alt={profile.businessName || firm.name}
+            className="w-full h-full object-contain select-none"
+            draggable={false}
+          />
+        </div>
+        {profile.tagline && (
+          <div
+            className="pl-2.5 border-l-2 min-w-0 max-w-[144px] font-semibold italic leading-[1.3]"
+            style={{
+              borderColor: taglineBorderColor,
+              color: taglineColor,
+              fontSize: '8.8px',
+            }}
+          >
+            {profile.tagline}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Dibrugarh Car Graphix: large DCG monogram covering logo container + stylized DIBRUGARH CAR GRAPHIX wordmark
+  if (firm.id === 'dcg' && isDefaultDcgName(profile.businessName || `${line1} ${line2}`)) {
+    return (
+      <div className="flex flex-col justify-center min-w-0 flex-1 pr-2">
+        <div
+          className={`shrink-0 flex items-center justify-start ${
+            framedDarkBadge ? 'rounded-lg px-2.5 py-1 bg-white self-start' : ''
+          }`}
+          style={{
+            width: framedDarkBadge ? '176px' : '188px',
+            height: framedDarkBadge ? '46px' : '48px',
+            ...(framedDarkBadge && badgeBorderColor
+              ? { border: `1.5px solid ${badgeBorderColor}` }
+              : {}),
+          }}
+        >
+          <img
+            src={firm.logoSrc}
+            alt="DCG"
+            className="w-full h-full object-contain object-left select-none"
+            draggable={false}
+          />
+        </div>
+        <div className="mt-1.5 w-full max-w-[290px]">
+          <DcgWordmark
+            surface={dcgWordmarkSurface}
+            heightPx={23}
+            maxWidth="290px"
+            align="left"
+          />
+        </div>
+        {profile.tagline && (
+          <div
+            className="pl-2 border-l-2 font-semibold mt-1 leading-[1.28] truncate max-w-[310px]"
+            style={{
+              borderColor: taglineBorderColor,
+              color: taglineColor,
+              fontSize: '8.6px',
+              letterSpacing: '0.01em',
+            }}
+          >
+            {profile.tagline}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
+      {framedDarkBadge && firm.id !== 'prokrit' ? (
+        <div
+          className="rounded-xl flex items-center justify-center p-1.5 shrink-0"
+          style={{
+            width: firm.logoIsSquare ? '68px' : '124px',
+            height: '62px',
+            background: '#ffffff',
+            border: `1.5px solid ${badgeBorderColor || '#c59d5f'}`,
+          }}
+        >
+          <img
+            src={firm.logoSrc}
+            alt={profile.businessName}
+            className="w-full h-full object-contain select-none"
+            draggable={false}
+          />
+        </div>
+      ) : (
+        <img
+          src={firm.logoSrc}
+          alt={profile.businessName}
+          className={`object-contain select-none shrink-0 ${
+            firm.id === 'prokrit' ? '' : 'mix-blend-multiply'
+          }`}
+          style={{ width: logoWidth, height: logoHeight }}
+          draggable={false}
+        />
+      )}
+      <div className="min-w-0">
+        <div
+          className="font-extrabold uppercase tracking-[-0.02em] leading-[1.12]"
+          style={{ color: line1Color, fontSize: line1.length > 12 ? '17.5px' : '21px' }}
+        >
+          {line1}
+        </div>
+        {line2 && (
+          <div
+            className="font-extrabold uppercase tracking-[-0.015em] leading-[1.12]"
+            style={{ color: line2Color, fontSize: line2.length > 12 ? '17.5px' : '21px' }}
+          >
+            {line2}
+          </div>
+        )}
+        {profile.tagline && (
+          <div
+            className="pl-2 border-l-2 font-semibold mt-1 leading-[1.3]"
+            style={{
+              borderColor: taglineBorderColor,
+              color: taglineColor,
+              fontSize: '9px',
+              letterSpacing: '0.01em',
+            }}
+          >
+            {profile.tagline}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /* =========================================================
    THEMED HEADERS (152px exact height, 794px width)
    ========================================================= */
@@ -96,9 +288,6 @@ export const ThemedHeader: React.FC<{
   const firm = firmProp || getFirmConfig('primary');
   const line1 = profile.businessLine1 || profile.businessName;
   const line2 = profile.businessLine2 || '';
-  const logoSrc = firm.logoSrc;
-  const logoWidth = firm.logoIsSquare ? '68px' : '128px';
-  const logoHeight = firm.logoIsSquare ? '64px' : '64px';
 
   // ---- Signature Theme 1: Aquatic Wave (Aqua Pets Dibrugarh) ----
   if (templateId === 'aquatic-wave') {
@@ -123,57 +312,18 @@ export const ThemedHeader: React.FC<{
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '24px 50px 24px 48px' }}
+          style={{ padding: '20px 50px 20px 48px' }}
         >
-          <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
-            <img
-              src={logoSrc}
-              alt={profile.businessName}
-              className="object-contain select-none shrink-0 mix-blend-multiply"
-              style={{
-                width: firm.id === 'aqua-pets' ? '156px' : logoWidth,
-                height: firm.id === 'aqua-pets' ? '68px' : logoHeight,
-              }}
-              draggable={false}
-            />
-            {firm.id !== 'aqua-pets' && (
-              <div className="min-w-0">
-                <div
-                  className="font-extrabold uppercase tracking-[-0.02em] leading-[1.12]"
-                  style={{ color: '#064e3b', fontSize: line1.length > 12 ? '17.5px' : '21px' }}
-                >
-                  {line1}
-                </div>
-                {line2 && (
-                  <div
-                    className="font-extrabold uppercase tracking-[-0.015em] leading-[1.12]"
-                    style={{ color: '#0e7490', fontSize: line2.length > 12 ? '17.5px' : '21px' }}
-                  >
-                    {line2}
-                  </div>
-                )}
-                {profile.tagline && (
-                  <div
-                    className="pl-2 border-l-2 border-teal-500/60 font-semibold mt-1 leading-[1.3]"
-                    style={{ color: '#0f766e', fontSize: '9px', letterSpacing: '0.01em' }}
-                  >
-                    {profile.tagline}
-                  </div>
-                )}
-              </div>
-            )}
-            {firm.id === 'aqua-pets' && profile.tagline && (
-              <div
-                className="pl-3 border-l-2 border-teal-500/45 min-w-0 max-w-[172px]"
-                style={{ color: '#0f766e', fontSize: '9px', lineHeight: 1.32 }}
-              >
-                <div className="font-bold uppercase text-[8.5px] tracking-[0.08em] text-[#064e3b] mb-0.5">
-                  Est. Dibrugarh
-                </div>
-                <div className="font-semibold italic text-[#0f766e]">{profile.tagline}</div>
-              </div>
-            )}
-          </div>
+          <HeaderBrandLockup
+            firm={firm}
+            profile={profile}
+            line1={line1}
+            line2={line2}
+            line1Color="#064e3b"
+            line2Color="#0e7490"
+            taglineColor="#0f766e"
+            taglineBorderColor="rgba(20, 184, 166, 0.55)"
+          />
 
           <div
             className="pl-4 border-l border-teal-200/80 shrink-0"
@@ -206,11 +356,11 @@ export const ThemedHeader: React.FC<{
               <stop offset="100%" stopColor="#dc2626" />
             </linearGradient>
           </defs>
-          {/* Dynamic angled white bay for DCG crisp logo */}
-          <polygon points="0,0 426,0 388,152 0,152" fill="#ffffff" />
+          {/* Dynamic angled white bay for brand logo */}
+          <polygon points="0,0 434,0 396,152 0,152" fill="#ffffff" />
           {/* Racing crimson slash divider */}
-          <polygon points="426,0 442,0 404,152 388,152" fill="url(#cmRed)" />
-          <polygon points="450,0 456,0 418,152 412,152" fill="#ef4444" opacity="0.65" />
+          <polygon points="434,0 450,0 412,152 396,152" fill="url(#cmRed)" />
+          <polygon points="458,0 464,0 426,152 420,152" fill="#ef4444" opacity="0.65" />
           {/* Top & bottom speed trims */}
           <rect x="0" y="0" width="794" height="5" fill="url(#cmRed)" />
           <rect x="0" y="146" width="794" height="6" fill="url(#cmRed)" />
@@ -222,46 +372,17 @@ export const ThemedHeader: React.FC<{
           className="relative h-full flex items-center justify-between"
           style={{ padding: '14px 44px 14px 44px' }}
         >
-          <div className="flex items-center gap-2.5 min-w-0" style={{ width: '320px' }}>
-            <img
-              src={logoSrc}
-              alt={profile.businessName}
-              className="object-contain select-none shrink-0 mix-blend-multiply"
-              style={{ width: firm.id === 'dcg' ? '170px' : logoWidth, height: firm.id === 'dcg' ? '74px' : logoHeight }}
-              draggable={false}
+          <div className="flex items-center min-w-0" style={{ width: '348px' }}>
+            <HeaderBrandLockup
+              firm={firm}
+              profile={profile}
+              line1={line1}
+              line2={line2}
+              line1Color="#0f172a"
+              line2Color="#dc2626"
+              taglineColor="#334155"
+              taglineBorderColor="rgba(220, 38, 38, 0.7)"
             />
-            {firm.id === 'dcg' ? (
-              profile.tagline && (
-                <div
-                  className="pl-2.5 border-l-2 border-red-600/70 text-[9px] font-semibold tracking-[0.01em] text-slate-800 leading-[1.32]"
-                  style={{ maxWidth: '132px' }}
-                >
-                  {profile.tagline}
-                </div>
-              )
-            ) : (
-              <div className="min-w-0">
-                <div
-                  className="font-extrabold uppercase tracking-[-0.02em] leading-[1.12]"
-                  style={{ color: '#0f172a', fontSize: line1.length > 12 ? '16.5px' : '19.5px' }}
-                >
-                  {line1}
-                </div>
-                {line2 && (
-                  <div
-                    className="font-extrabold uppercase tracking-[-0.015em] leading-[1.12]"
-                    style={{ color: '#dc2626', fontSize: line2.length > 12 ? '16.5px' : '19.5px' }}
-                  >
-                    {line2}
-                  </div>
-                )}
-                {profile.tagline && (
-                  <div className="mt-1 pl-2 border-l-2 border-red-600/60 text-[8.8px] font-semibold tracking-[0.01em] text-slate-700 leading-[1.3]">
-                    {profile.tagline}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
           <div className="shrink-0" style={{ width: '292px' }}>
@@ -303,39 +424,19 @@ export const ThemedHeader: React.FC<{
         />
 
         <div
-          className="relative h-full flex items-center justify-between"
+          className="relative h-full flex items-center justify-between gap-4"
           style={{ padding: '16px 48px 12px 48px' }}
         >
-          <div className="flex items-center gap-3 min-w-0 pr-3" style={{ maxWidth: '348px' }}>
-            <img
-              src={logoSrc}
-              alt={profile.businessName}
-              className="object-contain select-none shrink-0 mix-blend-multiply"
-              style={{ width: firm.logoIsSquare ? '68px' : '124px', height: '66px' }}
-              draggable={false}
-            />
-            <div className="min-w-0">
-              <div
-                className="font-extrabold uppercase tracking-[-0.02em] leading-[1.12]"
-                style={{ color: '#0f172a', fontSize: line1.length > 12 ? '18px' : '22px' }}
-              >
-                {line1}
-              </div>
-              {line2 && (
-                <div
-                  className="font-extrabold uppercase tracking-[-0.015em] leading-[1.12]"
-                  style={{ color: '#15803d', fontSize: line2.length > 12 ? '18px' : '21px' }}
-                >
-                  {line2}
-                </div>
-              )}
-              {profile.tagline && (
-                <div className="pl-2 border-l-2 border-emerald-600/60 text-[9px] font-semibold text-emerald-900/85 mt-1 tracking-[0.01em] leading-[1.3]">
-                  {profile.tagline}
-                </div>
-              )}
-            </div>
-          </div>
+          <HeaderBrandLockup
+            firm={firm}
+            profile={profile}
+            line1={line1}
+            line2={line2}
+            line1Color="#0f172a"
+            line2Color="#15803d"
+            taglineColor="#065f46"
+            taglineBorderColor="rgba(22, 163, 74, 0.6)"
+          />
 
           <div className="pl-4 shrink-0" style={{ width: '296px' }}>
             <ContactBlock
@@ -384,36 +485,16 @@ export const ThemedHeader: React.FC<{
           className="relative h-full flex items-center justify-between gap-4"
           style={{ padding: '14px 50px 10px 50px' }}
         >
-          <div className="flex items-center gap-3.5 min-w-0 flex-1 pr-2">
-            <img
-              src={logoSrc}
-              alt={profile.businessName}
-              className="object-contain select-none shrink-0 mix-blend-multiply"
-              style={{ width: logoWidth, height: logoHeight }}
-              draggable={false}
-            />
-            <div className="min-w-0">
-              <div
-                className="font-extrabold uppercase tracking-[-0.02em] leading-[1.12]"
-                style={{ color: '#0f172a', fontSize: line1.length > 12 ? '17.5px' : '21px' }}
-              >
-                {line1}
-              </div>
-              {line2 && (
-                <div
-                  className="font-extrabold uppercase tracking-[-0.015em] leading-[1.12]"
-                  style={{ color: '#4338ca', fontSize: line2.length > 12 ? '17.5px' : '21px' }}
-                >
-                  {line2}
-                </div>
-              )}
-              {profile.tagline && (
-                <div className="pl-2 border-l-2 border-indigo-500/60 text-[9px] font-semibold text-slate-600 mt-1 tracking-[0.01em] leading-[1.3]">
-                  {profile.tagline}
-                </div>
-              )}
-            </div>
-          </div>
+          <HeaderBrandLockup
+            firm={firm}
+            profile={profile}
+            line1={line1}
+            line2={line2}
+            line1Color="#0f172a"
+            line2Color="#4338ca"
+            taglineColor="#475569"
+            taglineBorderColor="rgba(99, 102, 241, 0.6)"
+          />
 
           <div className="pl-5 border-l border-slate-200/90 shrink-0" style={{ width: '296px' }}>
             <ContactBlock
@@ -458,39 +539,16 @@ export const ThemedHeader: React.FC<{
           className="relative h-full flex items-center justify-between gap-4"
           style={{ padding: '30px 48px 16px 48px' }}
         >
-          <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
-            <img
-              src={logoSrc}
-              alt={profile.businessName}
-              className="object-contain select-none shrink-0 mix-blend-multiply"
-              style={{ width: logoWidth, height: logoHeight }}
-              draggable={false}
-            />
-            <div className="min-w-0">
-              <div
-                className="font-extrabold uppercase tracking-[-0.02em] leading-[1.12]"
-                style={{ color: '#064e3b', fontSize: line1.length > 12 ? '17.5px' : '21px' }}
-              >
-                {line1}
-              </div>
-              {line2 && (
-                <div
-                  className="font-extrabold uppercase tracking-[-0.015em] leading-[1.12]"
-                  style={{ color: '#0f766e', fontSize: line2.length > 12 ? '17.5px' : '21px' }}
-                >
-                  {line2}
-                </div>
-              )}
-              {profile.tagline && (
-                <div
-                  className="pl-2 border-l-2 border-teal-500/60 font-semibold mt-1 leading-[1.3]"
-                  style={{ color: '#0f766e', fontSize: '9px', letterSpacing: '0.01em' }}
-                >
-                  {profile.tagline}
-                </div>
-              )}
-            </div>
-          </div>
+          <HeaderBrandLockup
+            firm={firm}
+            profile={profile}
+            line1={line1}
+            line2={line2}
+            line1Color="#064e3b"
+            line2Color="#0f766e"
+            taglineColor="#0f766e"
+            taglineBorderColor="rgba(20, 184, 166, 0.6)"
+          />
 
           <div className="pl-4 border-l border-teal-200/80 shrink-0" style={{ width: '296px' }}>
             <ContactBlock
@@ -530,53 +588,19 @@ export const ThemedHeader: React.FC<{
           className="relative h-full flex items-center justify-between gap-4"
           style={{ padding: '12px 52px 12px 48px' }}
         >
-          <div className="flex items-center gap-3.5 min-w-0 flex-1 pr-2">
-            <div
-              className="rounded-xl flex items-center justify-center p-1.5 shrink-0"
-              style={{
-                width: firm.logoIsSquare ? '68px' : '124px',
-                height: '62px',
-                background: '#ffffff',
-                border: '1.5px solid #c59d5f',
-              }}
-            >
-              <img
-                src={logoSrc}
-                alt={profile.businessName}
-                className="w-full h-full object-contain select-none"
-                draggable={false}
-              />
-            </div>
-            <div className="min-w-0">
-              <div
-                className="font-extrabold uppercase tracking-[0.02em] leading-[1.05]"
-                style={{ color: '#ffffff', fontSize: line1.length > 12 ? '17.5px' : '21px' }}
-              >
-                {line1}
-              </div>
-              {line2 && (
-                <div
-                  className="font-extrabold uppercase tracking-[0.04em] leading-[1.12]"
-                  style={{ color: '#e3c07b', fontSize: line2.length > 12 ? '17px' : '20px' }}
-                >
-                  {line2}
-                </div>
-              )}
-              {profile.tagline && (
-                <div
-                  className="pl-2 border-l-2 font-medium mt-1 leading-[1.3]"
-                  style={{
-                    borderColor: 'rgba(227,192,123,0.65)',
-                    color: '#e4e4e7',
-                    fontSize: '9px',
-                    letterSpacing: '0.015em',
-                  }}
-                >
-                  {profile.tagline}
-                </div>
-              )}
-            </div>
-          </div>
+          <HeaderBrandLockup
+            firm={firm}
+            profile={profile}
+            line1={line1}
+            line2={line2}
+            line1Color="#ffffff"
+            line2Color="#e3c07b"
+            taglineColor="#e4e4e7"
+            taglineBorderColor="rgba(227,192,123,0.65)"
+            dcgWordmarkSurface="dark-surface"
+            framedDarkBadge
+            badgeBorderColor="#c59d5f"
+          />
 
           <div
             className="pl-5 shrink-0"
@@ -619,39 +643,16 @@ export const ThemedHeader: React.FC<{
           className="relative h-full flex items-center justify-between gap-4"
           style={{ padding: '30px 48px 16px 48px' }}
         >
-          <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
-            <img
-              src={logoSrc}
-              alt={profile.businessName}
-              className="object-contain select-none shrink-0 mix-blend-multiply"
-              style={{ width: logoWidth, height: logoHeight }}
-              draggable={false}
-            />
-            <div className="min-w-0">
-              <div
-                className="font-extrabold uppercase tracking-[-0.02em] leading-[1.12]"
-                style={{ color: '#0e2d5f', fontSize: line1.length > 12 ? '17.5px' : '21px' }}
-              >
-                {line1}
-              </div>
-              {line2 && (
-                <div
-                  className="font-extrabold uppercase tracking-[-0.015em] leading-[1.12]"
-                  style={{ color: '#13538e', fontSize: line2.length > 12 ? '17.5px' : '21px' }}
-                >
-                  {line2}
-                </div>
-              )}
-              {profile.tagline && (
-                <div
-                  className="pl-2 border-l-2 border-sky-500/65 font-semibold mt-1 leading-[1.3]"
-                  style={{ color: '#134e84', fontSize: '9px', letterSpacing: '0.01em' }}
-                >
-                  {profile.tagline}
-                </div>
-              )}
-            </div>
-          </div>
+          <HeaderBrandLockup
+            firm={firm}
+            profile={profile}
+            line1={line1}
+            line2={line2}
+            line1Color="#0e2d5f"
+            line2Color="#13538e"
+            taglineColor="#134e84"
+            taglineBorderColor="rgba(14, 165, 233, 0.65)"
+          />
 
           <div className="pl-4 border-l border-sky-200/90 shrink-0" style={{ width: '296px' }}>
             <ContactBlock
@@ -696,39 +697,16 @@ export const ThemedHeader: React.FC<{
         className="relative h-full flex items-center justify-between gap-4"
         style={{ padding: '30px 48px 16px 48px' }}
       >
-        <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
-          <img
-            src={logoSrc}
-            alt={profile.businessName}
-            className="object-contain select-none shrink-0 mix-blend-multiply"
-            style={{ width: logoWidth, height: logoHeight }}
-            draggable={false}
-          />
-          <div className="min-w-0">
-            <div
-              className="font-extrabold uppercase tracking-[-0.02em] leading-[1.06]"
-              style={{ color: '#0f2347', fontSize: line1.length > 12 ? '17.5px' : '21px' }}
-            >
-              {line1}
-            </div>
-            {line2 && (
-              <div
-                className="font-extrabold uppercase tracking-[-0.015em] leading-[1.08]"
-                style={{ color: '#be123c', fontSize: line2.length > 12 ? '17.5px' : '21px' }}
-              >
-                {line2}
-              </div>
-            )}
-            {profile.tagline && (
-              <div
-                className="pl-2 border-l-2 border-rose-600/65 font-semibold mt-1 leading-[1.3]"
-                style={{ color: '#334155', fontSize: '9px', letterSpacing: '0.01em' }}
-              >
-                {profile.tagline}
-              </div>
-            )}
-          </div>
-        </div>
+        <HeaderBrandLockup
+          firm={firm}
+          profile={profile}
+          line1={line1}
+          line2={line2}
+          line1Color="#0f2347"
+          line2Color="#be123c"
+          taglineColor="#334155"
+          taglineBorderColor="rgba(225, 29, 72, 0.65)"
+        />
 
         <div className="pl-4 border-l border-rose-200/80 shrink-0" style={{ width: '296px' }}>
           <ContactBlock
@@ -1402,8 +1380,16 @@ export const MiniThemeThumbnail: React.FC<{
         <div className="h-1.5 w-full" style={{ background: p.headerBar }} />
         <div className="px-2 py-2 flex items-center justify-between gap-1">
           <div className="flex items-center gap-1">
-            <div className="w-4 h-3.5 rounded bg-white p-0.5 border border-slate-200 shrink-0 flex items-center justify-center">
-              <img src={firm.logoSrc} alt="" className="max-w-full max-h-full object-contain" />
+            <div
+              className={`h-3.5 shrink-0 flex items-center justify-center ${
+                firm.id === 'prokrit'
+                  ? 'w-4'
+                  : firm.id === 'dcg'
+                  ? 'w-5 rounded bg-white p-0.5 border border-slate-200'
+                  : 'w-4 rounded bg-white p-0.5 border border-slate-200'
+              }`}
+            >
+              <img src={firm.iconLogoSrc} alt="" className="max-w-full max-h-full object-contain" />
             </div>
             <div className="space-y-0.5">
               <div

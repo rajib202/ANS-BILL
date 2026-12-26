@@ -1,5 +1,8 @@
 export const ALLOWED_EMAILS = [
+  'assamnetsolutions@gmail.com',
   'rajibhussaindbr@gmail.com',
+  'aquapets.dbr@gmail.com',
+  'prokritsolutions@gmail.com',
 ] as const;
 
 export const ALLOWED_WORKSPACE_IDS = [

@@ -52,13 +52,19 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {FIRMS.map((firm) => (
               <div
                 key={firm.id}
-                className="h-12 rounded-lg bg-white border border-slate-200/90 flex items-center justify-center p-1.5"
+                className={`h-12 flex items-center justify-center ${
+                  firm.id === 'prokrit'
+                    ? 'p-0'
+                    : firm.id === 'aqua-pets'
+                    ? 'rounded-lg bg-white border border-slate-200/90 p-0.5'
+                    : 'rounded-lg bg-white border border-slate-200/90 p-1.5'
+                }`}
                 title={firm.name}
               >
                 <img
-                  src={firm.logoSrc}
+                  src={firm.iconLogoSrc}
                   alt={firm.name}
-                  className="max-w-full max-h-full object-contain select-none"
+                  className="w-full h-full object-contain select-none"
                   draggable={false}
                 />
               </div>
@@ -139,7 +145,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   )}
                 </p>
                 <p className="text-xs text-slate-500 mt-2">
-                  Please sign in with the authorized owner Google account.
+                  Please sign in with one of the 4 authorized business Google accounts.
                 </p>
               </div>
               <button
@@ -190,7 +196,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 </p>
               )}
               <p className="text-[11px] text-slate-400">
-                Restricted strictly to the authorized owner account.
+                Restricted strictly to the 4 approved business accounts.
               </p>
             </div>
           )}

@@ -4,8 +4,10 @@ import { Globe, Mail, MapPin, Phone } from 'lucide-react';
 import { BusinessCardDraft } from '../types/billing';
 import { FirmConfig } from '../lib/firms';
 import { buildVCardString } from '../lib/businessCardDefaults';
+import { getFilledAddressLines } from '../lib/addressLines';
 import { CARD_RENDER_HEIGHT, CARD_RENDER_WIDTH } from '../lib/cardExport';
 import { getServiceIcon } from '../lib/serviceIcons';
+import { DcgWordmark, isDefaultDcgName } from './BrandWordmark';
 
 interface BusinessCardFaceProps {
   card: BusinessCardDraft;
@@ -119,7 +121,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
   const isSheetRatio = heightPx >= 340;
   const isFrontOnly = card.cardSideMode === 'front-only';
-  const logoSrc = card.customLogoDataUrl || firm.logoSrc;
+  const logoSrc = card.customLogoDataUrl || firm.iconLogoSrc;
+  const isDcgCustomTitle = firm.id === 'dcg' && isDefaultDcgName(card.businessName || firm.upperName);
   const displayName = (card.businessName || firm.upperName).trim();
   const displayTagline = (card.tagline || '').trim();
   const displayProprietor = (card.proprietorName || '').trim();
@@ -128,7 +131,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
   const displayAltPhone = (card.altPhone || '').trim();
   const displayEmail = (card.email || '').trim();
   const displayWebsite = (card.website || '').trim();
-  const displayAddress = (card.address || '').trim();
+  const addressLines = getFilledAddressLines(card.address);
+  const displayAddress = addressLines.join(', ');
   const displayGstin = (card.gstin || '').trim();
   const displayBackHeading = (card.backHeading || 'Our Services').trim();
 
@@ -201,11 +205,16 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
   const renderLogo = (size: number, frame: 'white' | 'subtle' | 'bare' = 'white', radius = 6) => {
     if (!card.showLogo) return null;
-    if (frame === 'bare') {
+    const isDcgDefault = firm.id === 'dcg' && !card.customLogoDataUrl;
+    const isAquaDefault = firm.id === 'aqua-pets' && !card.customLogoDataUrl;
+    const isProkritDefault = firm.id === 'prokrit' && !card.customLogoDataUrl;
+    const boxWidth = isDcgDefault ? Math.round(size * 1.95) : size;
+
+    if (frame === 'bare' || isProkritDefault) {
       return (
         <div
           className="shrink-0 overflow-hidden flex items-center justify-center"
-          style={{ width: `${size}px`, height: `${size}px`, borderRadius: `${radius}px` }}
+          style={{ width: `${boxWidth}px`, height: `${size}px`, borderRadius: `${radius}px` }}
         >
           <CardImg src={logoSrc} alt={`${displayName} logo`} className="w-full h-full object-contain block" />
         </div>
@@ -215,15 +224,41 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       <div
         className="shrink-0 overflow-hidden flex items-center justify-center bg-white"
         style={{
-          width: `${size}px`,
+          width: `${boxWidth}px`,
           height: `${size}px`,
           borderRadius: `${radius}px`,
-          padding: '2.5px',
+          padding: isDcgDefault ? '2.5px 4px' : isAquaDefault ? '1px' : '2.5px',
           border: frame === 'subtle' ? `1px solid ${accentBorder}` : '1px solid rgba(255,255,255,0.45)',
           boxShadow: '0 2px 6px rgba(15,23,42,0.1)',
         }}
       >
         <CardImg src={logoSrc} alt={`${displayName} logo`} className="w-full h-full object-contain block" />
+      </div>
+    );
+  };
+
+  const renderBrandTitle = (opts: {
+    surface: 'light-surface' | 'dark-surface';
+    wordmarkHeightPx: number;
+    maxWidth?: string;
+    align?: 'left' | 'center' | 'right';
+    fallbackClassName: string;
+    fallbackStyle?: React.CSSProperties;
+  }) => {
+    if (isDcgCustomTitle) {
+      return (
+        <DcgWordmark
+          surface={opts.surface}
+          heightPx={opts.wordmarkHeightPx}
+          maxWidth={opts.maxWidth || '100%'}
+          align={opts.align || 'left'}
+          className={opts.align === 'center' ? 'mx-auto' : opts.align === 'right' ? 'ml-auto' : ''}
+        />
+      );
+    }
+    return (
+      <div className={opts.fallbackClassName} style={opts.fallbackStyle}>
+        {displayName}
       </div>
     );
   };
@@ -315,13 +350,13 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             <span className="block truncate min-w-0 flex-1">{displayWebsite}</span>
           </div>
         )}
-        {displayAddress && (
+        {addressLines.length > 0 && (
           <div className={`flex items-start gap-[6.5px] font-medium ${subColor} min-w-0`}>
             <span className={`${chipCls} mt-[1.5px]`} style={icBgStyle}>
               <MapPin className={iconCls} style={{ color: icColor }} />
             </span>
-            <span
-              className="block overflow-hidden min-w-0 flex-1"
+            <div
+              className="flex flex-col overflow-hidden min-w-0 flex-1"
               style={{
                 lineHeight: '1.24',
                 maxHeight: compact
@@ -333,8 +368,12 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   : '32px',
               }}
             >
-              {displayAddress}
-            </span>
+              {addressLines.map((line, i) => (
+                <span key={i} className="block truncate">
+                  {line}
+                </span>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -434,12 +473,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               <div className="flex items-center gap-[10px] shrink-0">
                 {renderLogo(isSheetRatio ? 54 : 48, 'subtle', 8)}
                 <div className="min-w-0 flex-1">
-                  <div
-                    className="font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis"
-                    style={{ color: accent, fontSize: singleLineTitlePx(22, headerAvailW) }}
-                  >
-                    {displayName}
-                  </div>
+                  {renderBrandTitle({
+                    surface: 'light-surface',
+                    wordmarkHeightPx: isSheetRatio ? 17 : 15,
+                    align: 'left',
+                    fallbackClassName:
+                      'font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
+                    fallbackStyle: { color: accent, fontSize: singleLineTitlePx(22, headerAvailW) },
+                  })}
                   {displayTagline && (
                     <div className="text-[10.8px] text-slate-600 font-semibold mt-[3px] leading-tight truncate">
                       {displayTagline}
@@ -534,12 +575,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             <div className="flex items-center gap-[10px] min-w-0 flex-1">
               {renderLogo(44, 'white', 7)}
               <div className="min-w-0 flex-1">
-                <div
-                  className="font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis leading-none"
-                  style={{ fontSize: singleLineTitlePx(17, widthPx - 165) }}
-                >
-                  {displayName}
-                </div>
+                {renderBrandTitle({
+                  surface: 'dark-surface',
+                  wordmarkHeightPx: 14,
+                  align: 'left',
+                  fallbackClassName:
+                    'font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis leading-none',
+                  fallbackStyle: { fontSize: singleLineTitlePx(17, widthPx - 165) },
+                })}
                 <div className="text-[10.6px] uppercase tracking-[0.13em] text-white/85 font-semibold mt-[3px] truncate">
                   {displayBackHeading}
                 </div>
@@ -566,7 +609,9 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
           <div className="flex items-center justify-between gap-3 pt-[8px] border-t border-white/20 text-[11.4px] text-white/95 shrink-0">
             <span className="font-semibold tabular-nums shrink-0">{displayPhone || displayEmail}</span>
-            <span className="truncate text-right text-white/90 min-w-0">{displayAddress}</span>
+            {displayAddress && (
+              <span className="truncate text-right text-white/90 min-w-0">{displayAddress}</span>
+            )}
           </div>
         </div>
       );
@@ -591,12 +636,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               <div className="flex items-center gap-[11px] shrink-0">
                 {renderLogo(logoSz, 'white', 8)}
                 <div className="min-w-0 flex-1">
-                  <div
-                    className="font-bold uppercase tracking-[0.04em] leading-none whitespace-nowrap overflow-hidden text-ellipsis"
-                    style={{ fontSize: singleLineTitlePx(22.5, headerAvailW), color: '#ffffff' }}
-                  >
-                    {displayName}
-                  </div>
+                  {renderBrandTitle({
+                    surface: 'dark-surface',
+                    wordmarkHeightPx: isSheetRatio ? 17 : 15,
+                    align: 'left',
+                    fallbackClassName:
+                      'font-bold uppercase tracking-[0.04em] leading-none whitespace-nowrap overflow-hidden text-ellipsis',
+                    fallbackStyle: { fontSize: singleLineTitlePx(22.5, headerAvailW), color: '#ffffff' },
+                  })}
                   {displayTagline && (
                     <div className="text-[10.8px] font-semibold mt-[3.5px] truncate leading-tight" style={{ color: '#e5c158' }}>
                       {displayTagline}
@@ -662,11 +709,15 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               <div className="text-[11px] font-bold uppercase tracking-[0.15em] shrink-0" style={{ color: gold }}>
                 {displayBackHeading}
               </div>
-              <div
-                className="font-bold uppercase tracking-wide text-white whitespace-nowrap overflow-hidden text-ellipsis text-right min-w-0"
-                style={{ fontSize: singleLineTitlePx(15, widthPx - 190) }}
-              >
-                {displayName}
+              <div className="min-w-0 flex-1 flex justify-end">
+                {renderBrandTitle({
+                  surface: 'dark-surface',
+                  wordmarkHeightPx: 13,
+                  align: 'right',
+                  fallbackClassName:
+                    'font-bold uppercase tracking-wide text-white whitespace-nowrap overflow-hidden text-ellipsis text-right min-w-0',
+                  fallbackStyle: { fontSize: singleLineTitlePx(15, widthPx - 190) },
+                })}
               </div>
             </div>
 
@@ -743,11 +794,15 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               }}
             >
               {renderLogo(isSheetRatio ? 70 : 62, 'white', 10)}
-              <div
-                className="w-full font-bold uppercase tracking-tight leading-none mt-[8px] whitespace-nowrap overflow-hidden text-ellipsis"
-                style={{ fontSize: singleLineTitlePx(15.5, pillarW - 18) }}
-              >
-                {displayName}
+              <div className="w-full mt-[8px]">
+                {renderBrandTitle({
+                  surface: 'dark-surface',
+                  wordmarkHeightPx: 12.5,
+                  align: 'center',
+                  fallbackClassName:
+                    'w-full font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
+                  fallbackStyle: { fontSize: singleLineTitlePx(15.5, pillarW - 18) },
+                })}
               </div>
               {displayTagline && (
                 <div
@@ -825,12 +880,16 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           >
             <div className="flex items-center gap-[9px] min-w-0 flex-1">
               {renderLogo(34, 'white', 6)}
-              <span
-                className="font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis"
-                style={{ fontSize: singleLineTitlePx(15.5, widthPx - 185) }}
-              >
-                {displayName}
-              </span>
+              <div className="min-w-0 flex-1">
+                {renderBrandTitle({
+                  surface: 'dark-surface',
+                  wordmarkHeightPx: 14,
+                  align: 'left',
+                  fallbackClassName:
+                    'block font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis',
+                  fallbackStyle: { fontSize: singleLineTitlePx(15.5, widthPx - 185) },
+                })}
+              </div>
             </div>
             <span className="text-[10.4px] font-bold uppercase tracking-[0.13em] text-white/95 shrink-0 whitespace-nowrap">
               {displayBackHeading}
@@ -867,7 +926,9 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               style={{ backgroundColor: accentSoft, borderColor: accentBorder }}
             >
               <span className="font-bold tabular-nums shrink-0" style={{ color: accent }}>{displayPhone}</span>
-              <span className="text-slate-700 truncate min-w-0">{displayAddress}</span>
+              {displayAddress && (
+                <span className="text-slate-700 truncate min-w-0">{displayAddress}</span>
+              )}
             </div>
           )}
         </div>
@@ -896,12 +957,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             <div className="relative z-10 flex items-center gap-[10px] pr-[54px] shrink-0">
               {renderLogo(logoSz, 'subtle', 8)}
               <div className="min-w-0 flex-1">
-                <div
-                  className="font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis"
-                  style={{ color: '#0f172a', fontSize: singleLineTitlePx(22, headerAvailW) }}
-                >
-                  {displayName}
-                </div>
+                {renderBrandTitle({
+                  surface: 'light-surface',
+                  wordmarkHeightPx: isSheetRatio ? 16 : 14.5,
+                  align: 'left',
+                  fallbackClassName:
+                    'font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
+                  fallbackStyle: { color: '#0f172a', fontSize: singleLineTitlePx(22, headerAvailW) },
+                })}
                 {displayTagline && (
                   <div className="text-[10.8px] text-slate-600 font-semibold mt-[3px] truncate leading-tight">
                     {displayTagline}
@@ -962,11 +1025,15 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         <div className="relative w-full h-full bg-[#FBFBFD] overflow-hidden flex flex-col items-center justify-center px-[22px] py-[14px] text-center">
           <div className="absolute top-0 left-0 right-0 h-[5px]" style={{ backgroundColor: accent }} />
           {renderLogo(isSheetRatio ? 56 : 50, 'subtle', 8)}
-          <div
-            className="w-full font-bold uppercase tracking-[0.04em] mt-[7px] whitespace-nowrap overflow-hidden text-ellipsis"
-            style={{ color: accent, fontSize: singleLineTitlePx(19, widthPx - 52) }}
-          >
-            {displayName}
+          <div className="w-full mt-[7px] flex justify-center">
+            {renderBrandTitle({
+              surface: 'light-surface',
+              wordmarkHeightPx: 15.5,
+              align: 'center',
+              fallbackClassName:
+                'w-full font-bold uppercase tracking-[0.04em] whitespace-nowrap overflow-hidden text-ellipsis',
+              fallbackStyle: { color: accent, fontSize: singleLineTitlePx(19, widthPx - 52) },
+            })}
           </div>
           {displayTagline && (
             <div className="text-[11px] font-medium text-slate-600 mt-[3px] max-w-[90%] truncate">{displayTagline}</div>
@@ -1011,12 +1078,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               <div className="flex items-center gap-[10px] shrink-0">
                 {renderLogo(logoSz, 'subtle', 8)}
                 <div className="min-w-0 flex-1">
-                  <div
-                    className="font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis"
-                    style={{ color: accent, fontSize: singleLineTitlePx(22, headerAvailW) }}
-                  >
-                    {displayName}
-                  </div>
+                  {renderBrandTitle({
+                    surface: 'light-surface',
+                    wordmarkHeightPx: isSheetRatio ? 17 : 15,
+                    align: 'left',
+                    fallbackClassName:
+                      'font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
+                    fallbackStyle: { color: accent, fontSize: singleLineTitlePx(22, headerAvailW) },
+                  })}
                   {displayTagline && (
                     <div className="text-[10.6px] text-slate-600 font-semibold mt-[2.5px] truncate leading-tight">
                       {displayTagline}
@@ -1086,11 +1155,15 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             <div className="text-[11.2px] font-bold uppercase tracking-[0.15em] text-white/95 shrink-0">
               {displayBackHeading}
             </div>
-            <div
-              className="font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis text-right min-w-0"
-              style={{ fontSize: singleLineTitlePx(15, widthPx - 180) }}
-            >
-              {displayName}
+            <div className="min-w-0 flex-1 flex justify-end">
+              {renderBrandTitle({
+                surface: 'dark-surface',
+                wordmarkHeightPx: 13,
+                align: 'right',
+                fallbackClassName:
+                  'font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis text-right min-w-0',
+                fallbackStyle: { fontSize: singleLineTitlePx(15, widthPx - 180) },
+              })}
             </div>
           </div>
 
@@ -1113,7 +1186,9 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-3 pt-[8px] border-t border-white/20 text-[11.2px] text-white/95 shrink-0">
-            <span className="truncate min-w-0">{displayAddress}</span>
+            {displayAddress && (
+              <span className="truncate min-w-0">{displayAddress}</span>
+            )}
             <span className="font-mono font-bold shrink-0 tabular-nums">{displayPhone}</span>
           </div>
         </div>
@@ -1143,12 +1218,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           <div className="relative z-10 flex items-center gap-[11px] shrink-0">
             {renderLogo(logoSz, 'white', 8)}
             <div className="min-w-0 flex-1">
-              <div
-                className="font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis"
-                style={{ fontSize: singleLineTitlePx(22.5, headerAvailW) }}
-              >
-                {displayName}
-              </div>
+              {renderBrandTitle({
+                surface: 'dark-surface',
+                wordmarkHeightPx: isSheetRatio ? 17 : 15,
+                align: 'left',
+                fallbackClassName:
+                  'font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
+                fallbackStyle: { fontSize: singleLineTitlePx(22.5, headerAvailW) },
+              })}
               {displayTagline && (
                 <div className="text-[10.8px] text-slate-200 font-semibold mt-[3.5px] truncate leading-tight">
                   {displayTagline}
@@ -1263,12 +1340,18 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   {displayPhone}
                 </div>
               )}
-              <div
-                className="text-[10.4px] text-slate-600 overflow-hidden mt-[1.5px]"
-                style={{ lineHeight: '1.25', maxHeight: '28px' }}
-              >
-                {displayAddress}
-              </div>
+              {addressLines.length > 0 && (
+                <div
+                  className="text-[10.4px] text-slate-600 overflow-hidden mt-[1.5px] flex flex-col"
+                  style={{ lineHeight: '1.25', maxHeight: '28px' }}
+                >
+                  {addressLines.map((line, i) => (
+                    <span key={i} className="truncate">
+                      {line}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
             {renderQr(isSheetRatio ? 66 : 58, 'light')}
           </div>

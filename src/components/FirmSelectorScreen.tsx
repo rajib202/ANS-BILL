@@ -3,6 +3,7 @@ import { ArrowRight, ChevronDown, LogOut } from 'lucide-react';
 import { FirmWorkspaceId } from '../types/billing';
 import { FIRMS, getFirmConfig } from '../lib/firms';
 import { formatFyBillNumber, getIndianFinancialYearCode } from '../lib/defaults';
+import { DcgWordmark } from './BrandWordmark';
 
 interface FirmSelectorScreenProps {
   userEmail: string;
@@ -86,18 +87,39 @@ export const FirmSelectorScreen: React.FC<FirmSelectorScreenProps> = ({
             }}
           >
             <div className="flex items-center gap-4">
-              <div className="w-20 h-16 rounded-lg bg-white border border-slate-200/80 flex items-center justify-center p-2 shrink-0">
+              <div
+                className={`flex items-center justify-center shrink-0 ${
+                  firm.id === 'prokrit'
+                    ? 'w-16 h-16 p-0'
+                    : firm.id === 'dcg'
+                    ? 'w-28 h-16 p-1.5 rounded-xl bg-white border border-slate-200/80'
+                    : firm.id === 'aqua-pets'
+                    ? 'w-16 h-16 p-0.5 rounded-xl bg-white border border-slate-200/80'
+                    : 'w-16 h-16 p-1.5 rounded-xl bg-white border border-slate-200/80'
+                }`}
+              >
                 <img
-                  src={firm.logoSrc}
+                  src={firm.iconLogoSrc}
                   alt={firm.name}
-                  className="max-w-full max-h-full object-contain select-none"
+                  className="w-full h-full object-contain select-none"
                   draggable={false}
                 />
               </div>
-              <div className="min-w-0">
-                <div className="text-base font-extrabold text-slate-900 leading-tight truncate">
-                  {firm.name}
-                </div>
+              <div className="min-w-0 flex-1">
+                {firm.id === 'dcg' ? (
+                  <div className="py-0.5">
+                    <DcgWordmark
+                      surface="light-surface"
+                      heightPx={18}
+                      maxWidth="280px"
+                      align="left"
+                    />
+                  </div>
+                ) : (
+                  <div className="text-base font-extrabold text-slate-900 leading-tight truncate">
+                    {firm.name}
+                  </div>
+                )}
                 <div className="text-xs text-slate-600 mt-0.5 leading-snug">
                   {firm.tagline}
                 </div>

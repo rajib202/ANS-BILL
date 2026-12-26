@@ -123,6 +123,7 @@ import { ReceiptsView } from './components/ReceiptsView';
 import { SettingsView } from './components/SettingsView';
 import { SwipeCarousel } from './components/SwipeCarousel';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { DcgWordmark } from './components/BrandWordmark';
 
 interface ToastState {
   message: string;
@@ -476,7 +477,7 @@ function AppContent() {
         return;
       }
 
-      // Immediately reject and sign out any account outside the strict owner allowlist
+      // Immediately reject and sign out any account outside the 4-account allowlist
       if (!nextUser.emailVerified || !isAuthorizedEmail(nextUser.email)) {
         loadRequestRef.current += 1;
         const attempted = nextUser.email || null;
@@ -1839,7 +1840,7 @@ function AppContent() {
     }
   };
 
-  // STRICT AUTH GATE: Nobody outside the allowlisted verified Google account enters the app!
+  // STRICT AUTH GATE: Nobody outside the 4 allowlisted verified Google accounts enters the app!
   if (!authReady) {
     return <AuthGate mode="loading" authBusy={false} onSignIn={handleSignIn} />;
   }
@@ -1874,128 +1875,163 @@ function AppContent() {
   return (
     <div className="print-shell min-h-screen flex flex-col bg-[#F4F7FA] overflow-x-clip">
       {/* Top Navigation Bar — Active firm switcher dropdown & clean tabs */}
-      <header className="no-print h-14 px-3 sm:px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-8 shrink-0 z-30">
-        <div className="relative shrink-0" ref={firmMenuRef}>
-          <button
-            type="button"
-            onClick={() => setFirmMenuOpen((open) => !open)}
-            aria-haspopup="menu"
-            aria-expanded={firmMenuOpen}
-            className="inline-flex items-center gap-2 py-1 pr-1.5 sm:pr-2 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <img
-              src={activeFirm.logoSrc}
-              alt={activeFirm.name}
-              className="h-7 w-auto max-w-[40px] sm:max-w-[44px] object-contain shrink-0"
-            />
-            <span
-              className="text-sm sm:text-base font-extrabold tracking-tight truncate max-w-[132px] sm:max-w-none"
-              style={{ color: activeFirm.accentHex }}
+      <header className="no-print h-14 bg-white border-b border-slate-200 shrink-0 z-30">
+        <div className="max-w-[1380px] mx-auto w-full h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-8">
+          <div className="relative shrink-0" ref={firmMenuRef}>
+            <button
+              type="button"
+              onClick={() => setFirmMenuOpen((open) => !open)}
+              aria-haspopup="menu"
+              aria-expanded={firmMenuOpen}
+              className="inline-flex items-center gap-2 py-1 pr-1.5 sm:pr-2 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              {activeFirm.name}
-            </span>
-            <ChevronDown
-              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
-                firmMenuOpen ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          {firmMenuOpen && (
-            <div
-              role="menu"
-              className="absolute left-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-[0_14px_38px_-14px_rgba(15,23,42,0.28)] py-1.5 z-50"
-            >
-              <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                Switch Firm
-              </div>
-              {FIRMS.map((firm) => {
-                const selected = firm.id === activeFirmId;
-                return (
-                  <button
-                    key={firm.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => requestSwitchFirm(firm.id)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-left transition-colors cursor-pointer ${
-                      selected ? 'bg-slate-50' : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="w-8 h-8 rounded-md bg-white border border-slate-200 flex items-center justify-center p-1 shrink-0">
-                      <img
-                        src={firm.logoSrc}
-                        alt={firm.name}
-                        className="w-full h-full object-contain"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-slate-900 truncate">{firm.name}</div>
-                      <div className="text-[11px] font-mono text-slate-500 truncate">
-                        {firm.billPrefix} · {firm.categoryLabel}
-                      </div>
-                    </div>
-                    {selected && (
-                      <Check
-                        className="w-4 h-4 shrink-0"
-                        style={{ color: firm.accentHex }}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-              <div className="my-1 border-t border-slate-100" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => requestSwitchFirm('SELECTOR')}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
-              >
-                <Grid2x2 className="w-3.5 h-3.5" />
-                Firm Selector Screen
-              </button>
-            </div>
-          )}
-        </div>
-
-        <SwipeCarousel
-          className="flex-1 sm:flex-none h-full"
-          contentClassName="flex items-center gap-4 sm:gap-7 text-xs sm:text-sm font-medium h-full sm:justify-end"
-          fadeColor="#ffffff"
-          fadeWidth={24}
-          ariaLabel="Navigation tabs"
-        >
-          {(
-            [
-              { id: 'editor', label: 'Invoice' },
-              { id: 'receipts', label: 'Receipts' },
-              { id: 'cards', label: 'Cards' },
-              { id: 'history', label: 'History' },
-              { id: 'ledger', label: 'Ledger' },
-              { id: 'settings', label: 'Settings' },
-            ] as const
-          ).map((item) => {
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`h-full inline-flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'font-semibold'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-                style={
-                  active
-                    ? { borderBottomColor: activeFirm.accentHex, color: activeFirm.accentHex }
-                    : undefined
+              <img
+                src={activeFirm.iconLogoSrc}
+                alt={activeFirm.name}
+                className={
+                  activeFirm.id === 'dcg'
+                    ? 'h-7 w-14 object-contain shrink-0'
+                    : 'h-8 w-8 object-contain shrink-0'
                 }
+              />
+              {activeFirm.id === 'dcg' ? (
+                <DcgWordmark
+                  surface="light-surface"
+                  className="h-[14px] sm:h-[16px] w-auto max-w-[152px] sm:max-w-[215px]"
+                  align="left"
+                />
+              ) : (
+                <span
+                  className="text-sm sm:text-base font-extrabold tracking-tight truncate max-w-[132px] sm:max-w-none"
+                  style={{ color: activeFirm.accentHex }}
+                >
+                  {activeFirm.name}
+                </span>
+              )}
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                  firmMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {firmMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 top-full mt-1.5 w-76 bg-white border border-slate-200 rounded-xl shadow-[0_14px_38px_-14px_rgba(15,23,42,0.28)] py-1.5 z-50"
               >
-                {item.label}
-              </button>
-            );
-          })}
-        </SwipeCarousel>
+                <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Switch Firm
+                </div>
+                {FIRMS.map((firm) => {
+                  const selected = firm.id === activeFirmId;
+                  return (
+                    <button
+                      key={firm.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => requestSwitchFirm(firm.id)}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 text-left transition-colors cursor-pointer ${
+                        selected ? 'bg-slate-50' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div
+                        className={`flex items-center justify-center shrink-0 ${
+                          firm.id === 'prokrit'
+                            ? 'w-9 h-9 p-0'
+                            : firm.id === 'dcg'
+                            ? 'w-12 h-8 p-1 rounded-md bg-white border border-slate-200'
+                            : firm.id === 'aqua-pets'
+                            ? 'w-9 h-9 p-0.5 rounded-md bg-white border border-slate-200'
+                            : 'w-9 h-9 p-1 rounded-md bg-white border border-slate-200'
+                        }`}
+                      >
+                        <img
+                          src={firm.iconLogoSrc}
+                          alt={firm.name}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        {firm.id === 'dcg' ? (
+                          <div className="py-0.5">
+                            <DcgWordmark
+                              surface="light-surface"
+                              heightPx={12}
+                              maxWidth="175px"
+                              align="left"
+                            />
+                          </div>
+                        ) : (
+                          <div className="text-xs font-bold text-slate-900 truncate">{firm.name}</div>
+                        )}
+                        <div className="text-[11px] font-mono text-slate-500 truncate">
+                          {firm.billPrefix} · {firm.categoryLabel}
+                        </div>
+                      </div>
+                      {selected && (
+                        <Check
+                          className="w-4 h-4 shrink-0"
+                          style={{ color: firm.accentHex }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => requestSwitchFirm('SELECTOR')}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+                >
+                  <Grid2x2 className="w-3.5 h-3.5" />
+                  Firm Selector Screen
+                </button>
+              </div>
+            )}
+          </div>
+
+          <SwipeCarousel
+            className="flex-1 sm:flex-none h-full"
+            contentClassName="flex items-center gap-4 sm:gap-7 text-xs sm:text-sm font-medium h-full sm:justify-end"
+            fadeColor="#ffffff"
+            fadeWidth={24}
+            ariaLabel="Navigation tabs"
+          >
+            {(
+              [
+                { id: 'editor', label: 'Invoice' },
+                { id: 'receipts', label: 'Receipts' },
+                { id: 'cards', label: 'Cards' },
+                { id: 'history', label: 'History' },
+                { id: 'ledger', label: 'Ledger' },
+                { id: 'settings', label: 'Settings' },
+              ] as const
+            ).map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`h-full inline-flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'font-semibold'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                  style={
+                    active
+                      ? { borderBottomColor: activeFirm.accentHex, color: activeFirm.accentHex }
+                      : undefined
+                  }
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </SwipeCarousel>
+        </div>
       </header>
 
       {/* Mobile Editor/Preview Switcher */}
@@ -2027,40 +2063,41 @@ function AppContent() {
       {/* Main Content Area */}
       <main className="flex-1 min-h-0 flex flex-col">
         {activeTab === 'editor' && (
-          <div className="print-grid flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[400px_1fr] xl:grid-cols-[420px_1fr]">
-            <div
-              className={`no-print h-[calc(100vh-56px)] max-lg:h-auto overflow-hidden ${
-                mobilePane === 'preview' ? 'hidden lg:block' : 'block'
-              }`}
-            >
-              <BillEditorPanel
-                bill={draft}
-                totals={totals}
-                firm={activeFirm}
-                defaultTemplateId={profile.templateId}
-                customers={customers}
-                presets={presets}
-                existingBillNumbers={existingBillNumbers}
-                hasUpiId={Boolean(profile.upiId?.trim())}
-                onChange={handleDraftChange}
-                onNewBill={handleNewBill}
-                onSaveBill={handleSaveBill}
-                onSaveCustomerQuick={handleSaveCustomer}
-                onOpenSettings={() => setActiveTab('settings')}
-                onClearRows={handleClearRows}
-                onMakeReceipt={handleMakeReceiptFromActiveBill}
-                isSaving={isSavingBill}
-                isDirty={isDirty}
-                hasSignature={Boolean(signature?.dataUrl)}
-                pageCount={pageCount}
-              />
-            </div>
+          <div className="flex-1 min-h-0 flex flex-col lg:px-6 lg:py-4 print:p-0">
+            <div className="print-grid flex-1 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-[calc(100vh-88px)] lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden print:max-w-none print:rounded-none print:border-0 print:shadow-none grid grid-cols-1 lg:grid-cols-2">
+              <div
+                className={`no-print lg:h-full max-lg:h-auto overflow-hidden ${
+                  mobilePane === 'preview' ? 'hidden lg:block' : 'block'
+                }`}
+              >
+                <BillEditorPanel
+                  bill={draft}
+                  totals={totals}
+                  firm={activeFirm}
+                  defaultTemplateId={profile.templateId}
+                  customers={customers}
+                  presets={presets}
+                  existingBillNumbers={existingBillNumbers}
+                  hasUpiId={Boolean(profile.upiId?.trim())}
+                  onChange={handleDraftChange}
+                  onNewBill={handleNewBill}
+                  onSaveBill={handleSaveBill}
+                  onSaveCustomerQuick={handleSaveCustomer}
+                  onOpenSettings={() => setActiveTab('settings')}
+                  onClearRows={handleClearRows}
+                  onMakeReceipt={handleMakeReceiptFromActiveBill}
+                  isSaving={isSavingBill}
+                  isDirty={isDirty}
+                  hasSignature={Boolean(signature?.dataUrl)}
+                  pageCount={pageCount}
+                />
+              </div>
 
-            <div
-              className={`print-root flex flex-col bg-[#E8EEF5] lg:h-[calc(100vh-56px)] min-h-[calc(100vh-109px)] lg:overflow-hidden ${
-                mobilePane === 'editor' ? 'hidden lg:flex' : 'flex'
-              }`}
-            >
+              <div
+                className={`print-root flex flex-col bg-[#E8EEF5] lg:h-full min-h-[calc(100vh-109px)] lg:overflow-hidden ${
+                  mobilePane === 'editor' ? 'hidden lg:flex' : 'flex'
+                }`}
+              >
               <div className="no-print min-h-[44px] px-3 sm:px-4 py-1.5 bg-white/95 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
                 <div className="text-xs text-slate-600 tabular-nums whitespace-nowrap shrink-0">
                   <span className="hidden sm:inline">A4 Portrait · 210 × 297 mm · </span>
@@ -2187,6 +2224,7 @@ function AppContent() {
                     pageRefs={pageRefs}
                   />
                 </div>
+              </div>
               </div>
             </div>
           </div>

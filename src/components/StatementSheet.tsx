@@ -4,6 +4,8 @@ import { formatCurrency, formatDisplayDate, formatPlainNumber } from '../lib/bil
 import { CustomerLedgerSummaryRow, LedgerTransactionRow } from '../lib/csvExport';
 import { DEFAULT_STAMP_URL, getTodayIso } from '../lib/defaults';
 import { FirmConfig } from '../lib/firms';
+import { getFilledAddressLines } from '../lib/addressLines';
+import { DcgWordmark, isDefaultDcgName } from './BrandWordmark';
 
 interface StatementSheetSetProps {
   customer: CustomerLedgerSummaryRow;
@@ -66,48 +68,139 @@ export const StatementSheetSet: React.FC<StatementSheetSetProps> = ({
                 className="flex items-start justify-between gap-6 pb-4"
                 style={{ borderBottom: `2.5px solid ${accent}` }}
               >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <img
-                    src={firm.logoSrc}
-                    alt={profile.businessName || firm.name}
-                    className="object-contain shrink-0 select-none"
-                    style={{ width: '58px', height: '58px' }}
-                    draggable={false}
-                  />
-                  <div className="min-w-0">
+                {firm.fullLogoOnlyOnDocs ? (
+                  <div className="flex items-center gap-4 min-w-0 flex-1">
+                    <img
+                      src={firm.logoSrc}
+                      alt={profile.businessName || firm.name}
+                      className="object-contain object-left shrink-0 select-none"
+                      style={{ width: '204px', height: '56px' }}
+                      draggable={false}
+                    />
                     <div
-                      className="font-extrabold uppercase tracking-tight leading-[1.15]"
-                      style={{ color: accent, fontSize: '18px' }}
+                      className="min-w-0 flex-1 pl-3 border-l-2"
+                      style={{ borderColor: firm.accentSecondaryHex }}
                     >
-                      {profile.businessName || firm.upperName}
-                    </div>
-                    {profile.tagline && (
+                      {profile.tagline && (
+                        <div
+                          className="font-semibold italic tracking-[0.01em] leading-[1.28]"
+                          style={{ color: accent, fontSize: '9.6px' }}
+                        >
+                          {profile.tagline}
+                        </div>
+                      )}
+                      {getFilledAddressLines(profile.address).length > 0 && (
+                        <div className="text-[#334155] mt-1 leading-[1.3] flex flex-col" style={{ fontSize: '10px' }}>
+                          {getFilledAddressLines(profile.address).map((line, i) => (
+                            <span key={i}>{line}</span>
+                          ))}
+                        </div>
+                      )}
                       <div
-                        className="font-semibold italic tracking-[0.01em] mt-1 pl-2 border-l-2 leading-[1.28]"
-                        style={{ color: accent, borderColor: firm.accentSecondaryHex, fontSize: '9.6px' }}
+                        className="text-[#475569] mt-0.5 tabular-nums"
+                        style={{ fontSize: '9.8px' }}
                       >
-                        {profile.tagline}
+                        {[
+                          profile.phone ? `Mob: ${profile.phone}` : '',
+                          profile.email ? profile.email : '',
+                          profile.gstin ? `GSTIN: ${profile.gstin}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </div>
-                    )}
-                    {profile.address && (
-                      <div className="text-[#334155] mt-1 leading-[1.3]" style={{ fontSize: '10px' }}>
-                        {profile.address}
-                      </div>
-                    )}
-                    <div
-                      className="text-[#475569] mt-0.5 tabular-nums"
-                      style={{ fontSize: '9.8px' }}
-                    >
-                      {[
-                        profile.phone ? `Mob: ${profile.phone}` : '',
-                        profile.email ? profile.email : '',
-                        profile.gstin ? `GSTIN: ${profile.gstin}` : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
                     </div>
                   </div>
-                </div>
+                ) : firm.id === 'dcg' && isDefaultDcgName(profile.businessName || firm.upperName) ? (
+                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <img
+                      src={firm.logoSrc}
+                      alt="DCG"
+                      className="object-contain object-left shrink-0 select-none"
+                      style={{ width: '132px', height: '48px' }}
+                      draggable={false}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <DcgWordmark
+                        surface="light-surface"
+                        heightPx={19}
+                        maxWidth="280px"
+                        align="left"
+                      />
+                      {profile.tagline && (
+                        <div
+                          className="font-semibold italic tracking-[0.01em] mt-1 pl-2 border-l-2 leading-[1.28]"
+                          style={{ color: accent, borderColor: firm.accentSecondaryHex, fontSize: '9.6px' }}
+                        >
+                          {profile.tagline}
+                        </div>
+                      )}
+                      {getFilledAddressLines(profile.address).length > 0 && (
+                        <div className="text-[#334155] mt-1 leading-[1.3] flex flex-col" style={{ fontSize: '10px' }}>
+                          {getFilledAddressLines(profile.address).map((line, i) => (
+                            <span key={i}>{line}</span>
+                          ))}
+                        </div>
+                      )}
+                      <div
+                        className="text-[#475569] mt-0.5 tabular-nums"
+                        style={{ fontSize: '9.8px' }}
+                      >
+                        {[
+                          profile.phone ? `Mob: ${profile.phone}` : '',
+                          profile.email ? profile.email : '',
+                          profile.gstin ? `GSTIN: ${profile.gstin}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <img
+                      src={firm.logoSrc}
+                      alt={profile.businessName || firm.name}
+                      className="object-contain shrink-0 select-none"
+                      style={{ width: '58px', height: '58px' }}
+                      draggable={false}
+                    />
+                    <div className="min-w-0">
+                      <div
+                        className="font-extrabold uppercase tracking-tight leading-[1.15]"
+                        style={{ color: accent, fontSize: '18px' }}
+                      >
+                        {profile.businessName || firm.upperName}
+                      </div>
+                      {profile.tagline && (
+                        <div
+                          className="font-semibold italic tracking-[0.01em] mt-1 pl-2 border-l-2 leading-[1.28]"
+                          style={{ color: accent, borderColor: firm.accentSecondaryHex, fontSize: '9.6px' }}
+                        >
+                          {profile.tagline}
+                        </div>
+                      )}
+                      {getFilledAddressLines(profile.address).length > 0 && (
+                        <div className="text-[#334155] mt-1 leading-[1.3] flex flex-col" style={{ fontSize: '10px' }}>
+                          {getFilledAddressLines(profile.address).map((line, i) => (
+                            <span key={i}>{line}</span>
+                          ))}
+                        </div>
+                      )}
+                      <div
+                        className="text-[#475569] mt-0.5 tabular-nums"
+                        style={{ fontSize: '9.8px' }}
+                      >
+                        {[
+                          profile.phone ? `Mob: ${profile.phone}` : '',
+                          profile.email ? profile.email : '',
+                          profile.gstin ? `GSTIN: ${profile.gstin}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <div className="text-right shrink-0">
                   <div
@@ -389,9 +482,22 @@ export const StatementSheetSet: React.FC<StatementSheetSetProps> = ({
                   </div>
 
                   <div className="text-center shrink-0" style={{ width: '210px' }}>
-                    <div className="text-[#0f172a] font-bold truncate" style={{ fontSize: '9.8px' }}>
-                      For {(profile.businessName || firm.upperName).toUpperCase()}
-                    </div>
+                    {firm.id === 'dcg' && isDefaultDcgName(profile.businessName || firm.upperName) ? (
+                      <div className="text-[#0f172a] font-bold flex items-center justify-center gap-1" style={{ fontSize: '9.8px' }}>
+                        <span className="shrink-0">For</span>
+                        <DcgWordmark
+                          surface="light-surface"
+                          heightPx={11}
+                          maxWidth="178px"
+                          align="left"
+                          className="inline-block shrink-0"
+                        />
+                      </div>
+                    ) : (
+                      <div className="text-[#0f172a] font-bold truncate" style={{ fontSize: '9.8px' }}>
+                        For {(profile.businessName || firm.upperName).toUpperCase()}
+                      </div>
+                    )}
                     <div className="flex items-center justify-center" style={{ height: '72px' }}>
                       {showStamp && (
                         <img

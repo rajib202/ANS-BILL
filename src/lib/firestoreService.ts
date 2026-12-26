@@ -42,6 +42,7 @@ import {
   normalizeTemplateId,
 } from './defaults';
 import { buildDefaultProfileForFirm, getFirmConfig, isLegacyDefaultTagline } from './firms';
+import { joinAddressLines, splitAddressLines } from './addressLines';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 function clampStr(val: string, maxLen: number): string {
@@ -180,7 +181,7 @@ function buildProfilePayload(
     businessLine2: line2,
     tagline: clampStr(profile.tagline, 120),
     proprietor: clampStr(profile.proprietor, 100),
-    address: clampStr(profile.address, 200),
+    address: clampStr(joinAddressLines(...splitAddressLines(profile.address), { trimEmpty: true }), 200),
     phone: clampStr(profile.phone, 40),
     email: clampStr(profile.email, 120),
     bankName: clampStr(profile.bankName, 100),
@@ -1145,18 +1146,64 @@ export async function saveSharedBill(
   const savedCurrentFySeq = savedBillFyMatch ? parseInt(savedBillFyMatch[1], 10) : null;
 
   try {
-    await runTransaction(db, async (tx) => {
-      if (isNew) {
-        const profileSnap = docType === 'bill' ? await tx.get(profileRef) : null;
-        tx.set(billRef, {
-          ownerId: resolvedUid,
-          workspaceId,
-          createdByEmail: normalizedEmail,
-          createdAt: serverTimestamp(),
-          ...mutableFields,
-        });
+    if (isNew) {
+      await setDoc(billRef, {
+        ownerId: resolvedUid,
+        workspaceId,
+        createdByEmail: normalizedEmail,
+        createdAt: serverTimestamp(),
+        ...mutableFields,
+      });
+    } else {
+      await runTransaction(db, async (tx) => {
+        const existingSnap = await tx.get(billRef);
+        if (!existingSnap.exists()) {
+          tx.set(billRef, {
+            ownerId: resolvedUid,
+            workspaceId,
+            createdByEmail: normalizedEmail,
+            createdAt: serverTimestamp(),
+            ...mutableFields,
+          });
+        } else {
+          const ed = existingSnap.data();
+          const immutable = resolveImmutableFieldsForHeal(
+            ed,
+            resolvedUid,
+            workspaceId,
+            normalizedEmail,
+            { includeCreatedAt: true, includeCreatedByEmail: true }
+          );
+          storedOwnerId = String(immutable.ownerId);
+          storedCreatorEmail = String(immutable.createdByEmail);
+          if (
+            isCleanExistingDoc(ed, workspaceId, BILL_ALLOWED_KEYS, {
+              requireCreatedAt: true,
+              requireCreatedByEmail: true,
+            })
+          ) {
+            tx.update(billRef, mutableFields);
+          } else {
+            tx.set(billRef, {
+              ...immutable,
+              ...mutableFields,
+            });
+          }
+        }
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, billPath);
+  }
 
-        if (docType === 'bill' && profileSnap && profileSnap.exists()) {
+  // Update the workspace nextBillNumber counter separately so a profile settings
+  // issue can never block saving the bill or mask the real failing path.
+  if (isNew && docType === 'bill') {
+    const profilePath = `workspaces/${workspaceId}/settings/profile`;
+    try {
+      await runTransaction(db, async (tx) => {
+        const profileSnap = await tx.get(profileRef);
+        if (profileSnap.exists()) {
           const existingProfile = profileSnap.data();
           const rawExistingSeq = Number(existingProfile.nextBillNumber ?? BILL_FY_START_SEQUENCE);
           const baselineSeq = Number.isFinite(rawExistingSeq)
@@ -1213,7 +1260,7 @@ export async function saveSharedBill(
               });
             }
           }
-        } else if (docType === 'bill') {
+        } else {
           resultingNextSeq =
             savedCurrentFySeq !== null && Number.isFinite(savedCurrentFySeq)
               ? Math.min(99999999, Math.max(BILL_FY_START_SEQUENCE, savedCurrentFySeq + 1))
@@ -1235,45 +1282,10 @@ export async function saveSharedBill(
             )
           );
         }
-      } else {
-        const existingSnap = await tx.get(billRef);
-        if (!existingSnap.exists()) {
-          tx.set(billRef, {
-            ownerId: resolvedUid,
-            workspaceId,
-            createdByEmail: normalizedEmail,
-            createdAt: serverTimestamp(),
-            ...mutableFields,
-          });
-        } else {
-          const ed = existingSnap.data();
-          const immutable = resolveImmutableFieldsForHeal(
-            ed,
-            resolvedUid,
-            workspaceId,
-            normalizedEmail,
-            { includeCreatedAt: true, includeCreatedByEmail: true }
-          );
-          storedOwnerId = String(immutable.ownerId);
-          storedCreatorEmail = String(immutable.createdByEmail);
-          if (
-            isCleanExistingDoc(ed, workspaceId, BILL_ALLOWED_KEYS, {
-              requireCreatedAt: true,
-              requireCreatedByEmail: true,
-            })
-          ) {
-            tx.update(billRef, mutableFields);
-          } else {
-            tx.set(billRef, {
-              ...immutable,
-              ...mutableFields,
-            });
-          }
-        }
-      }
-    });
-  } catch (error) {
-    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, billPath);
+      });
+    } catch (profileErr) {
+      console.error(`Failed to advance bill sequence at ${profilePath}:`, profileErr);
+    }
   }
 
   const now = Date.now();
@@ -1323,6 +1335,100 @@ export async function saveSharedBill(
   };
 }
 
+function isBillItemMapValidForRule(it: unknown): boolean {
+  if (!it || typeof it !== 'object') return false;
+  const item = it as Record<string, unknown>;
+  const allowedItemKeys = new Set(['id', 'description', 'hsnCode', 'qty', 'rate', 'amount']);
+  if (!Object.keys(item).every((k) => allowedItemKeys.has(k))) return false;
+  if (typeof item.id !== 'string' || item.id.length < 1 || item.id.length > 64) return false;
+  if (typeof item.description !== 'string' || item.description.length > 300) return false;
+  if ('hsnCode' in item && (typeof item.hsnCode !== 'string' || item.hsnCode.length > 20)) return false;
+  if (typeof item.qty !== 'string' || item.qty.length > 20) return false;
+  if (typeof item.rate !== 'string' || item.rate.length > 20) return false;
+  if (
+    typeof item.amount !== 'number' ||
+    !Number.isFinite(item.amount) ||
+    item.amount < 0 ||
+    item.amount > 1000000000
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isExistingBillValidForPatch(
+  bd: Record<string, unknown>,
+  workspaceId: FirmWorkspaceId,
+  defaultTemplateId: BusinessProfile['templateId']
+): boolean {
+  if (
+    !isCleanExistingDoc(bd, workspaceId, BILL_ALLOWED_KEYS, {
+      requireCreatedAt: true,
+      requireCreatedByEmail: true,
+    })
+  ) {
+    return false;
+  }
+  if (typeof bd.templateId !== 'string' || normalizeTemplateId(bd.templateId, defaultTemplateId) !== bd.templateId) {
+    return false;
+  }
+  if (typeof bd.billNumber !== 'string' || bd.billNumber.length < 1 || bd.billNumber.length > 40) return false;
+  if (typeof bd.billDate !== 'string' || bd.billDate.length < 1 || bd.billDate.length > 20) return false;
+  if (typeof bd.docTitle !== 'string' || bd.docTitle.length < 1 || bd.docTitle.length > 40) return false;
+  if ('docType' in bd && bd.docType !== 'bill' && bd.docType !== 'quote') return false;
+  if ('validUntil' in bd && (typeof bd.validUntil !== 'string' || bd.validUntil.length > 20)) return false;
+  if ('quoteStatus' in bd && bd.quoteStatus !== 'draft' && bd.quoteStatus !== 'sent' && bd.quoteStatus !== 'accepted') {
+    return false;
+  }
+  if ('showHsn' in bd && typeof bd.showHsn !== 'boolean') return false;
+  if (typeof bd.customerName !== 'string' || bd.customerName.length > 300) return false;
+  if ('customerPhone' in bd && (typeof bd.customerPhone !== 'string' || bd.customerPhone.length > 30)) return false;
+  if (typeof bd.customerGstin !== 'string' || bd.customerGstin.length > 30) return false;
+  if (typeof bd.currencySymbol !== 'string' || bd.currencySymbol.length < 1 || bd.currencySymbol.length > 5) {
+    return false;
+  }
+  if (!Array.isArray(bd.items) || bd.items.length > 100) return false;
+  if (bd.items.length > 0) {
+    if (!isBillItemMapValidForRule(bd.items[0]) || !isBillItemMapValidForRule(bd.items[bd.items.length - 1])) {
+      return false;
+    }
+  }
+  const isNonNeg = (v: unknown, max: number) =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max;
+  if (!isNonNeg(bd.subtotal, 1000000000)) return false;
+  if (typeof bd.discountEnabled !== 'boolean') return false;
+  if (bd.discountType !== 'flat' && bd.discountType !== 'percent') return false;
+  if (!isNonNeg(bd.discountValue, 1000000000) || !isNonNeg(bd.discountAmount, 1000000000)) return false;
+  if (typeof bd.gstEnabled !== 'boolean') return false;
+  if (bd.gstMode !== 'CGST_SGST' && bd.gstMode !== 'IGST') return false;
+  if (!isNonNeg(bd.gstRate, 100) || !isNonNeg(bd.gstAmount, 1000000000)) return false;
+  if (typeof bd.roundOff !== 'number' || !Number.isFinite(bd.roundOff) || bd.roundOff < -1 || bd.roundOff > 1) {
+    return false;
+  }
+  if (!isNonNeg(bd.grandTotal, 1000000000)) return false;
+  if (typeof bd.amountInWords !== 'string' || bd.amountInWords.length > 300) return false;
+  if (typeof bd.showWords !== 'boolean' || typeof bd.showSignature !== 'boolean') return false;
+  if ('showUpiQr' in bd && typeof bd.showUpiQr !== 'boolean') return false;
+  if ('paymentStatus' in bd && bd.paymentStatus !== 'paid' && bd.paymentStatus !== 'unpaid' && bd.paymentStatus !== 'partial') {
+    return false;
+  }
+  if ('paidAmount' in bd && !isNonNeg(bd.paidAmount, 1000000000)) return false;
+  if (
+    typeof bd.pageCount !== 'number' ||
+    !Number.isInteger(bd.pageCount) ||
+    bd.pageCount < 1 ||
+    bd.pageCount > 20
+  ) {
+    return false;
+  }
+  if (typeof bd.notes !== 'string' || bd.notes.length > 300) return false;
+  if (typeof bd.updatedByEmail !== 'string' || bd.updatedByEmail.length < 1 || bd.updatedByEmail.length > 120) {
+    return false;
+  }
+  if (!(bd.updatedAt instanceof Timestamp)) return false;
+  return true;
+}
+
 function applyBillPatchInTx(
   tx: Transaction,
   billRef: ReturnType<typeof doc>,
@@ -1333,38 +1439,7 @@ function applyBillPatchInTx(
   actorEmail: string
 ): void {
   const firm = getFirmConfig(workspaceId);
-  const cleanMeta = isCleanExistingDoc(bd, workspaceId, BILL_ALLOWED_KEYS, {
-    requireCreatedAt: true,
-    requireCreatedByEmail: true,
-  });
-  const hasCoreValid =
-    cleanMeta &&
-    typeof bd.billNumber === 'string' &&
-    bd.billNumber.length >= 1 &&
-    bd.billNumber.length <= 40 &&
-    typeof bd.billDate === 'string' &&
-    bd.billDate.length >= 1 &&
-    bd.billDate.length <= 20 &&
-    typeof bd.docTitle === 'string' &&
-    bd.docTitle.length >= 1 &&
-    bd.docTitle.length <= 40 &&
-    typeof bd.templateId === 'string' &&
-    normalizeTemplateId(bd.templateId, firm.defaultTemplateId) === bd.templateId &&
-    typeof bd.currencySymbol === 'string' &&
-    bd.currencySymbol.length >= 1 &&
-    bd.currencySymbol.length <= 5 &&
-    typeof bd.subtotal === 'number' &&
-    typeof bd.grandTotal === 'number' &&
-    typeof bd.roundOff === 'number' &&
-    bd.roundOff >= -1 &&
-    bd.roundOff <= 1 &&
-    typeof bd.pageCount === 'number' &&
-    Number.isInteger(bd.pageCount) &&
-    bd.pageCount >= 1 &&
-    bd.pageCount <= 20 &&
-    Array.isArray(bd.items);
-
-  if (hasCoreValid) {
+  if (isExistingBillValidForPatch(bd, workspaceId, firm.defaultTemplateId)) {
     tx.update(billRef, patch);
     return;
   }
@@ -2297,7 +2372,7 @@ export async function saveWorkspaceBusinessCard(
     altPhone: clampStr(draft.altPhone.trim(), 40),
     email: clampStr(draft.email.trim(), 120),
     website: clampStr(draft.website.trim(), 120),
-    address: clampStr(draft.address.trim(), 240),
+    address: clampStr(joinAddressLines(...splitAddressLines(draft.address), { trimEmpty: true }), 240),
     gstin: clampStr(draft.gstin.trim().toUpperCase(), 30),
     services,
     cardSideMode: (draft.cardSideMode === 'front-only' ? 'front-only' : 'front-back') as CardLayoutMode,

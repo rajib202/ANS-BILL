@@ -16,7 +16,9 @@ import {
 } from '../lib/billingMath';
 import { DEFAULT_STAMP_URL, normalizeTemplateId } from '../lib/defaults';
 import { FirmConfig, getFirmConfig } from '../lib/firms';
+import { getFilledAddressLines } from '../lib/addressLines';
 import { ThemedFooter, ThemedHeader, ThemedTitleBadge } from './BillThemeGraphics';
+import { DcgWordmark, isDefaultDcgName } from './BrandWordmark';
 
 interface BillSheetSetProps {
   bill: BillDraft;
@@ -424,17 +426,27 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                           </span>
                         </div>
                       ) : null}
-                      {profile.address ? (
-                        <div
-                          className="flex items-center gap-1.5 text-[#1e293b]"
-                          style={{ fontSize: '9.8px', lineHeight: 1.34 }}
-                        >
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="#134e84" className="shrink-0">
-                            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 110-5 2.5 2.5 0 010 5z" />
-                          </svg>
-                          <span className="truncate">{profile.address}</span>
-                        </div>
-                      ) : null}
+                      {(() => {
+                        const addressLines = getFilledAddressLines(profile.address);
+                        if (addressLines.length === 0) return null;
+                        return (
+                          <div
+                            className="flex items-start gap-1.5 text-[#1e293b]"
+                            style={{ fontSize: '9.8px', lineHeight: 1.32 }}
+                          >
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="#134e84" className="shrink-0 mt-[2px]">
+                              <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 110-5 2.5 2.5 0 010 5z" />
+                            </svg>
+                            <div className="flex flex-col min-w-0">
+                              {addressLines.map((line, i) => (
+                                <span key={i} className="truncate">
+                                  {line}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       {profile.phone ? (
                         <div
                           className="flex items-center gap-1.5 text-[#1e293b]"
@@ -1142,6 +1154,23 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                         const signatoryFirmName = (
                           profile.businessName || `${profile.businessLine1} ${profile.businessLine2}`.trim()
                         ).toUpperCase();
+                        if (firm.id === 'dcg' && isDefaultDcgName(signatoryFirmName)) {
+                          return (
+                            <div
+                              className="text-[#0b1526] max-w-full flex items-center justify-center gap-1"
+                              style={{ fontSize: '10.6px', lineHeight: 1.34, marginBottom: '6px' }}
+                            >
+                              <span className="font-medium shrink-0">For</span>
+                              <DcgWordmark
+                                surface="light-surface"
+                                heightPx={12}
+                                maxWidth="215px"
+                                align="left"
+                                className="inline-block shrink-0"
+                              />
+                            </div>
+                          );
+                        }
                         const signatoryFontSize =
                           signatoryFirmName.length > 22
                             ? '10px'

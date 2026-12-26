@@ -7,90 +7,66 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // ---- Shared Hardened Primitives ----
+    // ---- Shared Lean Primitives (kept well under Firestore's 1,000-expression limit) ----
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
-    function incoming() {
-      return request.resource.data;
-    }
-
-    function existing() {
-      return resource.data;
-    }
-
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function userEmailLower() {
-      return request.auth.token.email.lower();
-    }
-
-    // Strict allowlist enforced at database layer: ONLY the verified owner Google account may access the 4-firm suite.
-    function isAuthorizedMember() {
-      return isSignedIn()
-        && request.auth.token.email is string
-        && request.auth.token.email_verified == true
-        && userEmailLower() in [
-          'rajibhussaindbr@gmail.com'
+    function isAuthorizedToken(tok) {
+      let email = tok.get('email', '');
+      return tok.get('email_verified', false) == true
+        && email is string
+        && email.lower() in [
+          'assamnetsolutions@gmail.com',
+          'rajibhussaindbr@gmail.com',
+          'aquapets.dbr@gmail.com',
+          'prokritsolutions@gmail.com'
         ];
+    }
+
+    function isAuthorizedMember() {
+      return request.auth != null && isAuthorizedToken(request.auth.token);
+    }
+
+    function actorEmailMatches(val) {
+      return val is string && val.size() > 0 && val.size() <= 120
+        && val.lower() == request.auth.token.email.lower();
     }
 
     function isValidWorkspaceId(wsId) {
       return wsId in ['primary', 'aqua-pets', 'dcg', 'prokrit'];
     }
 
-    function isBoundedString(val, minLen, maxLen) {
-      return val is string && val.size() >= minLen && val.size() <= maxLen;
-    }
-
-    function isNonNegNumber(val, maxVal) {
-      return (val is int || val is float) && val >= 0 && val <= maxVal;
-    }
-
     function isValidTemplateId(val) {
       return val in [
-        'original',
-        'slate-indigo',
-        'emerald-teal',
-        'charcoal-gold',
-        'crimson-navy',
-        'aquatic-wave',
-        'carbon-motorsport',
-        'prokrit-emerald'
+        'original', 'slate-indigo', 'emerald-teal', 'charcoal-gold',
+        'crimson-navy', 'aquatic-wave', 'carbon-motorsport', 'prokrit-emerald'
       ];
     }
 
-    function isValidLogoId(val) {
-      return val in ['original', 'apex-prism', 'aqua-pets', 'dcg', 'prokrit'];
+    function okOwner(d, old) {
+      let oid = old.get('ownerId', '');
+      return (oid is string && oid.size() > 0 && oid.size() <= 128 && oid.matches('^[a-zA-Z0-9_-]+$'))
+        ? d.ownerId == oid
+        : d.ownerId == request.auth.uid;
     }
 
-    function isValidCardTemplateId(val) {
-      return val in [
-        'executive-split',
-        'midnight-corporate',
-        'photo-showcase',
-        'minimal-studio',
-        'architectural-banner',
-        'signature-ribbon'
-      ];
+    function okCreatedAt(d, old) {
+      return old.get('createdAt', null) is timestamp
+        ? d.createdAt == old.createdAt
+        : d.createdAt == request.time;
     }
 
-    // ---- Entity Validators ----
-    function isValidWorkspaceProfile(data, workspaceId) {
-      return data.keys().hasAll([
-          'ownerId', 'workspaceId', 'templateId', 'businessName', 'businessLine1',
-          'businessLine2', 'tagline', 'proprietor', 'address', 'phone', 'email',
-          'bankName', 'accountNo', 'ifsc', 'gstin', 'terms', 'defaultTitle',
-          'billPrefix', 'nextBillNumber', 'padDigits', 'currencySymbol',
-          'defaultGstEnabled', 'defaultGstRate', 'defaultGstMode',
-          'defaultShowWords', 'defaultShowSignature', 'signatureWidth',
-          'signatureOffsetY', 'useCustomHeader', 'updatedByEmail',
-          'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+    function okCreatedBy(d, old) {
+      let em = old.get('createdByEmail', '');
+      return (em is string && em.size() > 0 && em.size() <= 120)
+        ? d.createdByEmail == em
+        : actorEmailMatches(d.createdByEmail);
+    }
+
+    // ---- Entity Validators (inline checks to minimize CEL expression count) ----
+    function isValidWorkspaceProfile(d, workspaceId) {
+      let okCore = d.keys().hasOnly([
           'ownerId', 'workspaceId', 'templateId', 'logoId', 'businessName', 'businessLine1',
           'businessLine2', 'tagline', 'proprietor', 'address', 'phone', 'email',
           'bankName', 'accountNo', 'ifsc', 'gstin', 'terms', 'defaultTitle',
@@ -100,80 +76,73 @@ service cloud.firestore {
           'signatureOffsetY', 'useCustomHeader', 'upiId', 'upiName',
           'defaultShowUpiQr', 'updatedByEmail', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
-        && data.workspaceId == workspaceId
-        && isValidWorkspaceId(data.workspaceId)
-        && isValidTemplateId(data.templateId)
-        && (!('logoId' in data) || isValidLogoId(data.logoId))
-        && isBoundedString(data.businessName, 1, 100)
-        && isBoundedString(data.businessLine1, 0, 50)
-        && isBoundedString(data.businessLine2, 0, 50)
-        && isBoundedString(data.tagline, 0, 120)
-        && isBoundedString(data.proprietor, 0, 100)
-        && isBoundedString(data.address, 0, 200)
-        && isBoundedString(data.phone, 0, 40)
-        && isBoundedString(data.email, 0, 120)
-        && isBoundedString(data.bankName, 0, 100)
-        && isBoundedString(data.accountNo, 0, 50)
-        && isBoundedString(data.ifsc, 0, 20)
-        && isBoundedString(data.gstin, 0, 30)
-        && data.terms is list
-        && data.terms.size() <= 8
-        && (data.terms.size() <= 0 || isBoundedString(data.terms[0], 0, 220))
-        && (data.terms.size() <= 1 || isBoundedString(data.terms[1], 0, 220))
-        && (data.terms.size() <= 2 || isBoundedString(data.terms[2], 0, 220))
-        && (data.terms.size() <= 3 || isBoundedString(data.terms[3], 0, 220))
-        && (data.terms.size() <= 4 || isBoundedString(data.terms[4], 0, 220))
-        && (data.terms.size() <= 5 || isBoundedString(data.terms[5], 0, 220))
-        && (data.terms.size() <= 6 || isBoundedString(data.terms[6], 0, 220))
-        && (data.terms.size() <= 7 || isBoundedString(data.terms[7], 0, 220))
-        && isBoundedString(data.defaultTitle, 1, 40)
-        && isBoundedString(data.billPrefix, 0, 20)
-        && data.nextBillNumber is int && data.nextBillNumber >= 1 && data.nextBillNumber <= 99999999
-        && data.padDigits is int && data.padDigits >= 1 && data.padDigits <= 8
-        && isBoundedString(data.currencySymbol, 1, 5)
-        && data.defaultGstEnabled is bool
-        && isNonNegNumber(data.defaultGstRate, 100)
-        && data.defaultGstMode in ['CGST_SGST', 'IGST']
-        && data.defaultShowWords is bool
-        && data.defaultShowSignature is bool
-        && (data.signatureWidth is int || data.signatureWidth is float) && data.signatureWidth >= 60 && data.signatureWidth <= 280
-        && (data.signatureOffsetY is int || data.signatureOffsetY is float) && data.signatureOffsetY >= -40 && data.signatureOffsetY <= 40
-        && data.useCustomHeader is bool
-        && (!('upiId' in data) || isBoundedString(data.upiId, 0, 100))
-        && (!('upiName' in data) || isBoundedString(data.upiName, 0, 100))
-        && (!('defaultShowUpiQr' in data) || data.defaultShowUpiQr is bool)
-        && isBoundedString(data.updatedByEmail, 1, 120)
-        && data.updatedByEmail.lower() == userEmailLower()
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && isValidId(d.ownerId)
+        && d.workspaceId == workspaceId
+        && isValidTemplateId(d.templateId)
+        && (!('logoId' in d) || d.logoId in ['original', 'apex-prism', 'aqua-pets', 'dcg', 'prokrit']);
+
+      let okText = d.businessName is string && d.businessName.size() > 0 && d.businessName.size() <= 100
+        && d.businessLine1 is string && d.businessLine1.size() <= 50
+        && d.businessLine2 is string && d.businessLine2.size() <= 50
+        && d.tagline is string && d.tagline.size() <= 120
+        && d.proprietor is string && d.proprietor.size() <= 100
+        && d.address is string && d.address.size() <= 200
+        && d.phone is string && d.phone.size() <= 40
+        && d.email is string && d.email.size() <= 120
+        && d.bankName is string && d.bankName.size() <= 100
+        && d.accountNo is string && d.accountNo.size() <= 50
+        && d.ifsc is string && d.ifsc.size() <= 20
+        && d.gstin is string && d.gstin.size() <= 30;
+
+      let okConfig = d.terms is list && d.terms.size() <= 8
+        && (d.terms.size() == 0 || (d.terms[0] is string && d.terms[0].size() <= 220))
+        && d.defaultTitle is string && d.defaultTitle.size() > 0 && d.defaultTitle.size() <= 40
+        && d.billPrefix is string && d.billPrefix.size() <= 20
+        && d.nextBillNumber is int && d.nextBillNumber >= 1 && d.nextBillNumber <= 99999999
+        && d.padDigits is int && d.padDigits >= 1 && d.padDigits <= 8
+        && d.currencySymbol is string && d.currencySymbol.size() > 0 && d.currencySymbol.size() <= 5
+        && d.defaultGstEnabled is bool
+        && d.defaultGstRate is number && d.defaultGstRate >= 0 && d.defaultGstRate <= 100
+        && d.defaultGstMode in ['CGST_SGST', 'IGST']
+        && d.defaultShowWords is bool
+        && d.defaultShowSignature is bool
+        && d.signatureWidth is number && d.signatureWidth >= 60 && d.signatureWidth <= 280
+        && d.signatureOffsetY is number && d.signatureOffsetY >= -40 && d.signatureOffsetY <= 40
+        && d.useCustomHeader is bool
+        && (!('upiId' in d) || (d.upiId is string && d.upiId.size() <= 100))
+        && (!('upiName' in d) || (d.upiName is string && d.upiName.size() <= 100))
+        && (!('defaultShowUpiQr' in d) || d.defaultShowUpiQr is bool);
+
+      return okCore && okText && okConfig
+        && actorEmailMatches(d.updatedByEmail)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceSignature(data, workspaceId) {
-      return data.keys().hasAll(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
-        && isValidId(data.ownerId)
-        && data.workspaceId == workspaceId
-        && isValidWorkspaceId(data.workspaceId)
-        && isBoundedString(data.dataUrl, 1, 95000)
-        && data.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
-        && isBoundedString(data.fileName, 0, 120)
-        && isBoundedString(data.updatedByEmail, 1, 120)
-        && data.updatedByEmail.lower() == userEmailLower()
-        && data.updatedAt is timestamp;
+    function isValidWorkspaceSignature(d, workspaceId) {
+      return d.keys().hasOnly(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
+        && isValidId(d.ownerId)
+        && d.workspaceId == workspaceId
+        && d.dataUrl is string && d.dataUrl.size() > 0 && d.dataUrl.size() <= 95000
+        && d.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        && d.fileName is string && d.fileName.size() <= 120
+        && actorEmailMatches(d.updatedByEmail)
+        && d.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceBill(data, workspaceId) {
-      return data.keys().hasAll([
-          'ownerId', 'workspaceId', 'templateId', 'billNumber', 'billDate',
-          'docTitle', 'customerName', 'customerGstin', 'currencySymbol', 'items',
-          'subtotal', 'discountEnabled', 'discountType', 'discountValue',
-          'discountAmount', 'gstEnabled', 'gstMode', 'gstRate', 'gstAmount',
-          'roundOff', 'grandTotal', 'amountInWords', 'showWords', 'showSignature',
-          'pageCount', 'notes', 'createdByEmail', 'updatedByEmail',
-          'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+    function isValidBillItem(it) {
+      return it is map
+        && it.keys().hasOnly(['id', 'description', 'hsnCode', 'qty', 'rate', 'amount'])
+        && isValidId(it.id)
+        && it.description is string && it.description.size() <= 300
+        && (!('hsnCode' in it) || (it.hsnCode is string && it.hsnCode.size() <= 20))
+        && it.qty is string && it.qty.size() <= 20
+        && it.rate is string && it.rate.size() <= 20
+        && it.amount is number && it.amount >= 0 && it.amount <= 1000000000;
+    }
+
+    function isValidWorkspaceBill(d, workspaceId) {
+      let okCore = d.keys().hasOnly([
           'ownerId', 'workspaceId', 'templateId', 'billNumber', 'billDate',
           'docTitle', 'docType', 'validUntil', 'quoteStatus', 'showHsn',
           'customerName', 'customerPhone', 'customerGstin',
@@ -184,111 +153,83 @@ service cloud.firestore {
           'paymentStatus', 'paidAmount', 'pageCount', 'notes',
           'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
-        && data.workspaceId == workspaceId
-        && isValidWorkspaceId(data.workspaceId)
-        && isValidTemplateId(data.templateId)
-        && isBoundedString(data.billNumber, 1, 40)
-        && isBoundedString(data.billDate, 1, 20)
-        && isBoundedString(data.docTitle, 1, 40)
-        && (!('docType' in data) || data.docType in ['bill', 'quote'])
-        && (!('validUntil' in data) || isBoundedString(data.validUntil, 0, 20))
-        && (!('quoteStatus' in data) || data.quoteStatus in ['draft', 'sent', 'accepted'])
-        && (!('showHsn' in data) || data.showHsn is bool)
-        && isBoundedString(data.customerName, 0, 300)
-        && (!('customerPhone' in data) || isBoundedString(data.customerPhone, 0, 30))
-        && isBoundedString(data.customerGstin, 0, 30)
-        && isBoundedString(data.currencySymbol, 1, 5)
-        && data.items is list
-        && data.items.size() <= 100
-        && (data.items.size() == 0 || (
-          data.items[0] is map
-          && data.items[0].keys().hasOnly(['id', 'description', 'hsnCode', 'qty', 'rate', 'amount'])
-          && isBoundedString(data.items[0].id, 1, 64)
-          && isBoundedString(data.items[0].description, 0, 300)
-          && (!('hsnCode' in data.items[0]) || isBoundedString(data.items[0].hsnCode, 0, 20))
-          && isBoundedString(data.items[0].qty, 0, 20)
-          && isBoundedString(data.items[0].rate, 0, 20)
-          && isNonNegNumber(data.items[0].amount, 1000000000)
-          && data.items[data.items.size() - 1] is map
-          && data.items[data.items.size() - 1].keys().hasOnly(['id', 'description', 'hsnCode', 'qty', 'rate', 'amount'])
-          && isBoundedString(data.items[data.items.size() - 1].id, 1, 64)
-          && isBoundedString(data.items[data.items.size() - 1].description, 0, 300)
-          && (!('hsnCode' in data.items[data.items.size() - 1]) || isBoundedString(data.items[data.items.size() - 1].hsnCode, 0, 20))
-          && isBoundedString(data.items[data.items.size() - 1].qty, 0, 20)
-          && isBoundedString(data.items[data.items.size() - 1].rate, 0, 20)
-          && isNonNegNumber(data.items[data.items.size() - 1].amount, 1000000000)
-        ))
-        && isNonNegNumber(data.subtotal, 1000000000)
-        && data.discountEnabled is bool
-        && data.discountType in ['flat', 'percent']
-        && isNonNegNumber(data.discountValue, 1000000000)
-        && isNonNegNumber(data.discountAmount, 1000000000)
-        && data.gstEnabled is bool
-        && data.gstMode in ['CGST_SGST', 'IGST']
-        && isNonNegNumber(data.gstRate, 100)
-        && isNonNegNumber(data.gstAmount, 1000000000)
-        && (data.roundOff is int || data.roundOff is float) && data.roundOff >= -1 && data.roundOff <= 1
-        && isNonNegNumber(data.grandTotal, 1000000000)
-        && isBoundedString(data.amountInWords, 0, 300)
-        && data.showWords is bool
-        && data.showSignature is bool
-        && (!('showUpiQr' in data) || data.showUpiQr is bool)
-        && (!('paymentStatus' in data) || data.paymentStatus in ['paid', 'unpaid', 'partial'])
-        && (!('paidAmount' in data) || isNonNegNumber(data.paidAmount, 1000000000))
-        && data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 20
-        && isBoundedString(data.notes, 0, 300)
-        && isBoundedString(data.createdByEmail, 1, 120)
-        && isBoundedString(data.updatedByEmail, 1, 120)
-        && data.updatedByEmail.lower() == userEmailLower()
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && isValidId(d.ownerId)
+        && d.workspaceId == workspaceId
+        && isValidTemplateId(d.templateId);
+
+      let okHeader = d.billNumber is string && d.billNumber.size() > 0 && d.billNumber.size() <= 40
+        && d.billDate is string && d.billDate.size() > 0 && d.billDate.size() <= 20
+        && d.docTitle is string && d.docTitle.size() > 0 && d.docTitle.size() <= 40
+        && (!('docType' in d) || d.docType in ['bill', 'quote'])
+        && (!('validUntil' in d) || (d.validUntil is string && d.validUntil.size() <= 20))
+        && (!('quoteStatus' in d) || d.quoteStatus in ['draft', 'sent', 'accepted'])
+        && (!('showHsn' in d) || d.showHsn is bool)
+        && d.customerName is string && d.customerName.size() <= 300
+        && (!('customerPhone' in d) || (d.customerPhone is string && d.customerPhone.size() <= 30))
+        && d.customerGstin is string && d.customerGstin.size() <= 30
+        && d.currencySymbol is string && d.currencySymbol.size() > 0 && d.currencySymbol.size() <= 5
+        && d.items is list && d.items.size() <= 100
+        && (d.items.size() == 0 || isValidBillItem(d.items[0]));
+
+      let okTotals = d.subtotal is number && d.subtotal >= 0 && d.subtotal <= 1000000000
+        && d.discountEnabled is bool
+        && d.discountType in ['flat', 'percent']
+        && d.discountValue is number && d.discountValue >= 0 && d.discountValue <= 1000000000
+        && d.discountAmount is number && d.discountAmount >= 0 && d.discountAmount <= 1000000000
+        && d.gstEnabled is bool
+        && d.gstMode in ['CGST_SGST', 'IGST']
+        && d.gstRate is number && d.gstRate >= 0 && d.gstRate <= 100
+        && d.gstAmount is number && d.gstAmount >= 0 && d.gstAmount <= 1000000000
+        && d.roundOff is number && d.roundOff >= -1 && d.roundOff <= 1
+        && d.grandTotal is number && d.grandTotal >= 0 && d.grandTotal <= 1000000000
+        && d.amountInWords is string && d.amountInWords.size() <= 300
+        && d.showWords is bool
+        && d.showSignature is bool
+        && (!('showUpiQr' in d) || d.showUpiQr is bool)
+        && (!('paymentStatus' in d) || d.paymentStatus in ['paid', 'unpaid', 'partial'])
+        && (!('paidAmount' in d) || (d.paidAmount is number && d.paidAmount >= 0 && d.paidAmount <= 1000000000))
+        && d.pageCount is int && d.pageCount >= 1 && d.pageCount <= 20
+        && d.notes is string && d.notes.size() <= 300;
+
+      return okCore && okHeader && okTotals
+        && d.createdByEmail is string && d.createdByEmail.size() > 0 && d.createdByEmail.size() <= 120
+        && actorEmailMatches(d.updatedByEmail)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceCustomer(data, workspaceId) {
-      return data.keys().hasAll([
+    function isValidWorkspaceCustomer(d, workspaceId) {
+      return d.keys().hasOnly([
           'ownerId', 'workspaceId', 'name', 'phone', 'gstin',
           'updatedByEmail', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'workspaceId', 'name', 'phone', 'gstin',
-          'updatedByEmail', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.ownerId)
-        && data.workspaceId == workspaceId
-        && isValidWorkspaceId(data.workspaceId)
-        && isBoundedString(data.name, 1, 300)
-        && isBoundedString(data.phone, 0, 30)
-        && isBoundedString(data.gstin, 0, 30)
-        && isBoundedString(data.updatedByEmail, 1, 120)
-        && data.updatedByEmail.lower() == userEmailLower()
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && isValidId(d.ownerId)
+        && d.workspaceId == workspaceId
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 300
+        && d.phone is string && d.phone.size() <= 30
+        && d.gstin is string && d.gstin.size() <= 30
+        && actorEmailMatches(d.updatedByEmail)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
     }
 
-    function isValidWorkspacePreset(data, workspaceId) {
-      return data.keys().hasAll([
+    function isValidWorkspacePreset(d, workspaceId) {
+      return d.keys().hasOnly([
           'ownerId', 'workspaceId', 'description', 'defaultQty', 'defaultRate',
           'updatedByEmail', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'workspaceId', 'description', 'defaultQty', 'defaultRate',
-          'updatedByEmail', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.ownerId)
-        && data.workspaceId == workspaceId
-        && isValidWorkspaceId(data.workspaceId)
-        && isBoundedString(data.description, 1, 300)
-        && isBoundedString(data.defaultQty, 0, 20)
-        && isBoundedString(data.defaultRate, 0, 20)
-        && isBoundedString(data.updatedByEmail, 1, 120)
-        && data.updatedByEmail.lower() == userEmailLower()
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && isValidId(d.ownerId)
+        && d.workspaceId == workspaceId
+        && d.description is string && d.description.size() > 0 && d.description.size() <= 300
+        && d.defaultQty is string && d.defaultQty.size() <= 20
+        && d.defaultRate is string && d.defaultRate.size() <= 20
+        && actorEmailMatches(d.updatedByEmail)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceReceipt(data, workspaceId) {
-      return data.keys().hasAll([
+    function isValidWorkspaceReceipt(d, workspaceId) {
+      let okCore = d.keys().hasOnly([
           'ownerId', 'workspaceId', 'templateId', 'receiptNumber', 'receiptDate',
           'currencySymbol', 'receivedFrom', 'customerPhone', 'customerGstin',
           'amountReceived', 'amountInWords', 'paymentMode', 'referenceNo',
@@ -296,53 +237,38 @@ service cloud.firestore {
           'linkedBillNumber', 'linkedBillTotal', 'balanceAfterPayment',
           'showStamp', 'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'ownerId', 'workspaceId', 'templateId', 'receiptNumber', 'receiptDate',
-          'currencySymbol', 'receivedFrom', 'customerPhone', 'customerGstin',
-          'amountReceived', 'amountInWords', 'paymentMode', 'referenceNo',
-          'instrumentDate', 'paymentFor', 'notes', 'linkedBillId',
-          'linkedBillNumber', 'linkedBillTotal', 'balanceAfterPayment',
-          'showStamp', 'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.ownerId)
-        && data.workspaceId == workspaceId
-        && isValidWorkspaceId(data.workspaceId)
-        && isValidTemplateId(data.templateId)
-        && isBoundedString(data.receiptNumber, 1, 40)
-        && isBoundedString(data.receiptDate, 1, 20)
-        && isBoundedString(data.currencySymbol, 1, 5)
-        && isBoundedString(data.receivedFrom, 1, 300)
-        && isBoundedString(data.customerPhone, 0, 30)
-        && isBoundedString(data.customerGstin, 0, 30)
-        && isNonNegNumber(data.amountReceived, 1000000000)
-        && isBoundedString(data.amountInWords, 0, 300)
-        && data.paymentMode in ['cash', 'upi', 'bank_transfer', 'cheque', 'card']
-        && isBoundedString(data.referenceNo, 0, 80)
-        && isBoundedString(data.instrumentDate, 0, 20)
-        && isBoundedString(data.paymentFor, 0, 240)
-        && isBoundedString(data.notes, 0, 240)
-        && isBoundedString(data.linkedBillId, 0, 128)
-        && isBoundedString(data.linkedBillNumber, 0, 40)
-        && isNonNegNumber(data.linkedBillTotal, 1000000000)
-        && isNonNegNumber(data.balanceAfterPayment, 1000000000)
-        && data.showStamp is bool
-        && isBoundedString(data.createdByEmail, 1, 120)
-        && isBoundedString(data.updatedByEmail, 1, 120)
-        && data.updatedByEmail.lower() == userEmailLower()
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && isValidId(d.ownerId)
+        && d.workspaceId == workspaceId
+        && isValidTemplateId(d.templateId);
+
+      let okFields = d.receiptNumber is string && d.receiptNumber.size() > 0 && d.receiptNumber.size() <= 40
+        && d.receiptDate is string && d.receiptDate.size() > 0 && d.receiptDate.size() <= 20
+        && d.currencySymbol is string && d.currencySymbol.size() > 0 && d.currencySymbol.size() <= 5
+        && d.receivedFrom is string && d.receivedFrom.size() > 0 && d.receivedFrom.size() <= 300
+        && d.customerPhone is string && d.customerPhone.size() <= 30
+        && d.customerGstin is string && d.customerGstin.size() <= 30
+        && d.amountReceived is number && d.amountReceived >= 0 && d.amountReceived <= 1000000000
+        && d.amountInWords is string && d.amountInWords.size() <= 300
+        && d.paymentMode in ['cash', 'upi', 'bank_transfer', 'cheque', 'card']
+        && d.referenceNo is string && d.referenceNo.size() <= 80
+        && d.instrumentDate is string && d.instrumentDate.size() <= 20
+        && d.paymentFor is string && d.paymentFor.size() <= 240
+        && d.notes is string && d.notes.size() <= 240
+        && d.linkedBillId is string && d.linkedBillId.size() <= 128
+        && d.linkedBillNumber is string && d.linkedBillNumber.size() <= 40
+        && d.linkedBillTotal is number && d.linkedBillTotal >= 0 && d.linkedBillTotal <= 1000000000
+        && d.balanceAfterPayment is number && d.balanceAfterPayment >= 0 && d.balanceAfterPayment <= 1000000000
+        && d.showStamp is bool;
+
+      return okCore && okFields
+        && d.createdByEmail is string && d.createdByEmail.size() > 0 && d.createdByEmail.size() <= 120
+        && actorEmailMatches(d.updatedByEmail)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceBusinessCard(data, workspaceId) {
-      return data.keys().hasAll([
-          'ownerId', 'workspaceId', 'label', 'templateId', 'accentColor',
-          'businessName', 'tagline', 'proprietorName', 'roleTitle', 'phone',
-          'altPhone', 'email', 'website', 'address', 'gstin', 'services',
-          'showLogo', 'showQr', 'showPhotos', 'useCustomPhoto',
-          'customPhotoDataUrl', 'customLogoDataUrl', 'backHeading',
-          'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+    function isValidWorkspaceBusinessCard(d, workspaceId) {
+      let okCore = d.keys().hasOnly([
           'ownerId', 'workspaceId', 'label', 'templateId', 'accentColor',
           'businessName', 'tagline', 'proprietorName', 'roleTitle', 'phone',
           'altPhone', 'email', 'website', 'address', 'gstin', 'services',
@@ -350,85 +276,43 @@ service cloud.firestore {
           'customPhotoDataUrl', 'customLogoDataUrl', 'backHeading',
           'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerId)
-        && data.workspaceId == workspaceId
-        && isValidWorkspaceId(data.workspaceId)
-        && isBoundedString(data.label, 1, 80)
-        && isValidCardTemplateId(data.templateId)
-        && isBoundedString(data.accentColor, 7, 16)
-        && data.accentColor.matches('^#[0-9a-fA-F]{6}$')
-        && isBoundedString(data.businessName, 1, 100)
-        && isBoundedString(data.tagline, 0, 120)
-        && isBoundedString(data.proprietorName, 0, 100)
-        && isBoundedString(data.roleTitle, 0, 60)
-        && isBoundedString(data.phone, 0, 40)
-        && isBoundedString(data.altPhone, 0, 40)
-        && isBoundedString(data.email, 0, 120)
-        && isBoundedString(data.website, 0, 120)
-        && isBoundedString(data.address, 0, 240)
-        && isBoundedString(data.gstin, 0, 30)
-        && data.services is list
-        && data.services.size() <= 6
-        && (data.services.size() <= 0 || isBoundedString(data.services[0], 0, 80))
-        && (data.services.size() <= 1 || isBoundedString(data.services[1], 0, 80))
-        && (data.services.size() <= 2 || isBoundedString(data.services[2], 0, 80))
-        && (data.services.size() <= 3 || isBoundedString(data.services[3], 0, 80))
-        && (data.services.size() <= 4 || isBoundedString(data.services[4], 0, 80))
-        && (data.services.size() <= 5 || isBoundedString(data.services[5], 0, 80))
-        && (!('cardSideMode' in data) || data.cardSideMode in ['front-only', 'front-back'])
-        && data.showLogo is bool
-        && data.showQr is bool
-        && data.showPhotos is bool
-        && data.useCustomPhoto is bool
-        && isBoundedString(data.customPhotoDataUrl, 0, 95000)
-        && (data.customPhotoDataUrl == '' || data.customPhotoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
-        && isBoundedString(data.customLogoDataUrl, 0, 95000)
-        && (data.customLogoDataUrl == '' || data.customLogoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
-        && isBoundedString(data.backHeading, 0, 60)
-        && isBoundedString(data.createdByEmail, 1, 120)
-        && isBoundedString(data.updatedByEmail, 1, 120)
-        && data.updatedByEmail.lower() == userEmailLower()
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
+        && isValidId(d.ownerId)
+        && d.workspaceId == workspaceId
+        && d.label is string && d.label.size() > 0 && d.label.size() <= 80
+        && d.templateId in [
+          'executive-split', 'midnight-corporate', 'photo-showcase',
+          'minimal-studio', 'architectural-banner', 'signature-ribbon'
+        ]
+        && d.accentColor is string && d.accentColor.matches('^#[0-9a-fA-F]{6}$');
 
-    function hasValidExistingOwnerAndWorkspace(workspaceId) {
-      return 'ownerId' in existing()
-        && isValidId(existing().ownerId)
-        && 'workspaceId' in existing()
-        && existing().workspaceId == workspaceId;
-    }
+      let okText = d.businessName is string && d.businessName.size() > 0 && d.businessName.size() <= 100
+        && d.tagline is string && d.tagline.size() <= 120
+        && d.proprietorName is string && d.proprietorName.size() <= 100
+        && d.roleTitle is string && d.roleTitle.size() <= 60
+        && d.phone is string && d.phone.size() <= 40
+        && d.altPhone is string && d.altPhone.size() <= 40
+        && d.email is string && d.email.size() <= 120
+        && d.website is string && d.website.size() <= 120
+        && d.address is string && d.address.size() <= 240
+        && d.gstin is string && d.gstin.size() <= 30
+        && d.services is list && d.services.size() <= 6
+        && (d.services.size() == 0 || (d.services[0] is string && d.services[0].size() <= 80))
+        && (!('cardSideMode' in d) || d.cardSideMode in ['front-only', 'front-back'])
+        && d.showLogo is bool
+        && d.showQr is bool
+        && d.showPhotos is bool
+        && d.useCustomPhoto is bool
+        && d.customPhotoDataUrl is string && d.customPhotoDataUrl.size() <= 95000
+        && (d.customPhotoDataUrl == '' || d.customPhotoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
+        && d.customLogoDataUrl is string && d.customLogoDataUrl.size() <= 95000
+        && (d.customLogoDataUrl == '' || d.customLogoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
+        && d.backHeading is string && d.backHeading.size() <= 60;
 
-    function hasValidExistingCreatedAt() {
-      return 'createdAt' in existing() && existing().createdAt is timestamp;
-    }
-
-    function hasValidExistingCreatedByEmail() {
-      return 'createdByEmail' in existing() && isBoundedString(existing().createdByEmail, 1, 120);
-    }
-
-    function canPreserveOwnerId() {
-      return ('ownerId' in existing() && isValidId(existing().ownerId))
-        ? incoming().ownerId == existing().ownerId
-        : incoming().ownerId == request.auth.uid;
-    }
-
-    function canPreserveWorkspaceId(workspaceId) {
-      return ('workspaceId' in existing() && existing().workspaceId == workspaceId)
-        ? incoming().workspaceId == existing().workspaceId
-        : incoming().workspaceId == workspaceId;
-    }
-
-    function canPreserveCreatedAt() {
-      return hasValidExistingCreatedAt()
-        ? incoming().createdAt == existing().createdAt
-        : incoming().createdAt == request.time;
-    }
-
-    function canPreserveCreatedByEmail() {
-      return hasValidExistingCreatedByEmail()
-        ? incoming().createdByEmail == existing().createdByEmail
-        : incoming().createdByEmail.lower() == userEmailLower();
+      return okCore && okText
+        && d.createdByEmail is string && d.createdByEmail.size() > 0 && d.createdByEmail.size() <= 120
+        && actorEmailMatches(d.updatedByEmail)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
     }
 
     // ---- Scoped Firm Workspace: Settings Profile ----
@@ -439,46 +323,18 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && docId == 'profile'
-        && isValidWorkspaceProfile(incoming(), workspaceId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidWorkspaceProfile(request.resource.data, workspaceId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && docId == 'profile'
-        && isValidWorkspaceProfile(incoming(), workspaceId)
-        && canPreserveOwnerId()
-        && canPreserveWorkspaceId(workspaceId)
-        && canPreserveCreatedAt()
-        && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'templateId', 'logoId', 'businessName', 'businessLine1', 'businessLine2',
-            'tagline', 'proprietor', 'address', 'phone', 'email', 'bankName',
-            'accountNo', 'ifsc', 'gstin', 'terms', 'defaultTitle', 'billPrefix',
-            'nextBillNumber', 'padDigits', 'currencySymbol', 'defaultGstEnabled',
-            'defaultGstRate', 'defaultGstMode', 'defaultShowWords',
-            'defaultShowSignature', 'signatureWidth', 'signatureOffsetY',
-            'useCustomHeader', 'upiId', 'upiName', 'defaultShowUpiQr',
-            'updatedByEmail', 'updatedAt'
-          ])
-          ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['nextBillNumber', 'updatedByEmail', 'updatedAt'])
-          ||
-          !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedAt())
-          ||
-          !existing().keys().hasOnly([
-            'ownerId', 'workspaceId', 'templateId', 'logoId', 'businessName', 'businessLine1',
-            'businessLine2', 'tagline', 'proprietor', 'address', 'phone', 'email',
-            'bankName', 'accountNo', 'ifsc', 'gstin', 'terms', 'defaultTitle',
-            'billPrefix', 'nextBillNumber', 'padDigits', 'currencySymbol',
-            'defaultGstEnabled', 'defaultGstRate', 'defaultGstMode',
-            'defaultShowWords', 'defaultShowSignature', 'signatureWidth',
-            'signatureOffsetY', 'useCustomHeader', 'upiId', 'upiName',
-            'defaultShowUpiQr', 'updatedByEmail', 'createdAt', 'updatedAt'
-          ])
-        );
+        && isValidWorkspaceProfile(request.resource.data, workspaceId)
+        && okOwner(request.resource.data, resource.data)
+        && okCreatedAt(request.resource.data, resource.data)
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if false;
     }
@@ -491,22 +347,16 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && assetId == 'signature'
-        && isValidWorkspaceSignature(incoming(), workspaceId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().updatedAt == request.time;
+        && isValidWorkspaceSignature(request.resource.data, workspaceId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && assetId == 'signature'
-        && isValidWorkspaceSignature(incoming(), workspaceId)
-        && canPreserveOwnerId()
-        && canPreserveWorkspaceId(workspaceId)
-        && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
-          || !hasValidExistingOwnerAndWorkspace(workspaceId)
-          || !existing().keys().hasOnly(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
-        );
+        && isValidWorkspaceSignature(request.resource.data, workspaceId)
+        && okOwner(request.resource.data, resource.data)
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && assetId == 'signature';
     }
@@ -519,53 +369,20 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(billId)
-        && isValidWorkspaceBill(incoming(), workspaceId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdByEmail.lower() == userEmailLower()
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidWorkspaceBill(request.resource.data, workspaceId)
+        && request.resource.data.ownerId == request.auth.uid
+        && actorEmailMatches(request.resource.data.createdByEmail)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(billId)
-        && isValidWorkspaceBill(incoming(), workspaceId)
-        && canPreserveOwnerId()
-        && canPreserveWorkspaceId(workspaceId)
-        && canPreserveCreatedByEmail()
-        && canPreserveCreatedAt()
-        && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'templateId', 'billNumber', 'billDate', 'docTitle', 'docType',
-            'validUntil', 'quoteStatus', 'showHsn', 'customerName',
-            'customerPhone', 'customerGstin', 'currencySymbol', 'items', 'subtotal',
-            'discountEnabled', 'discountType', 'discountValue', 'discountAmount',
-            'gstEnabled', 'gstMode', 'gstRate', 'gstAmount', 'roundOff',
-            'grandTotal', 'amountInWords', 'showWords', 'showSignature',
-            'showUpiQr', 'paymentStatus', 'paidAmount', 'pageCount', 'notes',
-            'updatedByEmail', 'updatedAt'
-          ])
-          ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'paymentStatus', 'paidAmount', 'updatedByEmail', 'updatedAt'
-          ])
-          ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'quoteStatus', 'updatedByEmail', 'updatedAt'
-          ])
-          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedByEmail() && hasValidExistingCreatedAt())
-          || !existing().keys().hasOnly([
-            'ownerId', 'workspaceId', 'templateId', 'billNumber', 'billDate',
-            'docTitle', 'docType', 'validUntil', 'quoteStatus', 'showHsn',
-            'customerName', 'customerPhone', 'customerGstin',
-            'currencySymbol', 'items', 'subtotal', 'discountEnabled',
-            'discountType', 'discountValue', 'discountAmount', 'gstEnabled',
-            'gstMode', 'gstRate', 'gstAmount', 'roundOff', 'grandTotal',
-            'amountInWords', 'showWords', 'showSignature', 'showUpiQr',
-            'paymentStatus', 'paidAmount', 'pageCount', 'notes',
-            'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
-          ])
-        );
+        && isValidWorkspaceBill(request.resource.data, workspaceId)
+        && okOwner(request.resource.data, resource.data)
+        && okCreatedBy(request.resource.data, resource.data)
+        && okCreatedAt(request.resource.data, resource.data)
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(billId);
     }
@@ -578,29 +395,18 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(customerId)
-        && isValidWorkspaceCustomer(incoming(), workspaceId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidWorkspaceCustomer(request.resource.data, workspaceId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(customerId)
-        && isValidWorkspaceCustomer(incoming(), workspaceId)
-        && canPreserveOwnerId()
-        && canPreserveWorkspaceId(workspaceId)
-        && canPreserveCreatedAt()
-        && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'phone', 'gstin', 'updatedByEmail', 'updatedAt'
-          ])
-          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedAt())
-          || !existing().keys().hasOnly([
-            'ownerId', 'workspaceId', 'name', 'phone', 'gstin',
-            'updatedByEmail', 'createdAt', 'updatedAt'
-          ])
-        );
+        && isValidWorkspaceCustomer(request.resource.data, workspaceId)
+        && okOwner(request.resource.data, resource.data)
+        && okCreatedAt(request.resource.data, resource.data)
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(customerId);
     }
@@ -613,29 +419,18 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(presetId)
-        && isValidWorkspacePreset(incoming(), workspaceId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidWorkspacePreset(request.resource.data, workspaceId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(presetId)
-        && isValidWorkspacePreset(incoming(), workspaceId)
-        && canPreserveOwnerId()
-        && canPreserveWorkspaceId(workspaceId)
-        && canPreserveCreatedAt()
-        && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'description', 'defaultQty', 'defaultRate', 'updatedByEmail', 'updatedAt'
-          ])
-          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedAt())
-          || !existing().keys().hasOnly([
-            'ownerId', 'workspaceId', 'description', 'defaultQty', 'defaultRate',
-            'updatedByEmail', 'createdAt', 'updatedAt'
-          ])
-        );
+        && isValidWorkspacePreset(request.resource.data, workspaceId)
+        && okOwner(request.resource.data, resource.data)
+        && okCreatedAt(request.resource.data, resource.data)
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(presetId);
     }
@@ -648,40 +443,20 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(receiptId)
-        && isValidWorkspaceReceipt(incoming(), workspaceId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdByEmail.lower() == userEmailLower()
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidWorkspaceReceipt(request.resource.data, workspaceId)
+        && request.resource.data.ownerId == request.auth.uid
+        && actorEmailMatches(request.resource.data.createdByEmail)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(receiptId)
-        && isValidWorkspaceReceipt(incoming(), workspaceId)
-        && canPreserveOwnerId()
-        && canPreserveWorkspaceId(workspaceId)
-        && canPreserveCreatedByEmail()
-        && canPreserveCreatedAt()
-        && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'templateId', 'receiptNumber', 'receiptDate', 'currencySymbol',
-            'receivedFrom', 'customerPhone', 'customerGstin', 'amountReceived',
-            'amountInWords', 'paymentMode', 'referenceNo', 'instrumentDate',
-            'paymentFor', 'notes', 'linkedBillId', 'linkedBillNumber',
-            'linkedBillTotal', 'balanceAfterPayment', 'showStamp',
-            'updatedByEmail', 'updatedAt'
-          ])
-          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedByEmail() && hasValidExistingCreatedAt())
-          || !existing().keys().hasOnly([
-            'ownerId', 'workspaceId', 'templateId', 'receiptNumber', 'receiptDate',
-            'currencySymbol', 'receivedFrom', 'customerPhone', 'customerGstin',
-            'amountReceived', 'amountInWords', 'paymentMode', 'referenceNo',
-            'instrumentDate', 'paymentFor', 'notes', 'linkedBillId',
-            'linkedBillNumber', 'linkedBillTotal', 'balanceAfterPayment',
-            'showStamp', 'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
-          ])
-        );
+        && isValidWorkspaceReceipt(request.resource.data, workspaceId)
+        && okOwner(request.resource.data, resource.data)
+        && okCreatedBy(request.resource.data, resource.data)
+        && okCreatedAt(request.resource.data, resource.data)
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(receiptId);
     }
@@ -694,39 +469,20 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(cardId)
-        && isValidWorkspaceBusinessCard(incoming(), workspaceId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdByEmail.lower() == userEmailLower()
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidWorkspaceBusinessCard(request.resource.data, workspaceId)
+        && request.resource.data.ownerId == request.auth.uid
+        && actorEmailMatches(request.resource.data.createdByEmail)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
       allow update: if isAuthorizedMember()
         && isValidWorkspaceId(workspaceId)
         && isValidId(cardId)
-        && isValidWorkspaceBusinessCard(incoming(), workspaceId)
-        && canPreserveOwnerId()
-        && canPreserveWorkspaceId(workspaceId)
-        && canPreserveCreatedByEmail()
-        && canPreserveCreatedAt()
-        && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'label', 'templateId', 'accentColor', 'businessName', 'tagline',
-            'proprietorName', 'roleTitle', 'phone', 'altPhone', 'email',
-            'website', 'address', 'gstin', 'services', 'cardSideMode', 'showLogo', 'showQr',
-            'showPhotos', 'useCustomPhoto', 'customPhotoDataUrl',
-            'customLogoDataUrl', 'backHeading', 'updatedByEmail', 'updatedAt'
-          ])
-          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedByEmail() && hasValidExistingCreatedAt())
-          || !existing().keys().hasOnly([
-            'ownerId', 'workspaceId', 'label', 'templateId', 'accentColor',
-            'businessName', 'tagline', 'proprietorName', 'roleTitle', 'phone',
-            'altPhone', 'email', 'website', 'address', 'gstin', 'services',
-            'cardSideMode', 'showLogo', 'showQr', 'showPhotos', 'useCustomPhoto',
-            'customPhotoDataUrl', 'customLogoDataUrl', 'backHeading',
-            'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
-          ])
-        );
+        && isValidWorkspaceBusinessCard(request.resource.data, workspaceId)
+        && okOwner(request.resource.data, resource.data)
+        && okCreatedBy(request.resource.data, resource.data)
+        && okCreatedAt(request.resource.data, resource.data)
+        && request.resource.data.updatedAt == request.time;
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(cardId);
     }

@@ -1,24 +1,24 @@
-# Security Specification — Assam Net Solutions Bill Generator
+# Security Specification — 4-Firm Business Billing Suite
 
 ## Data Invariants
-1. Every document lives strictly under `/users/{uid}/...` and belongs exclusively to the authenticated, email-verified user whose `uid` matches both the path segment and `data.ownerId`.
-2. Users cannot read, list, create, update, or delete any document under another user's `{uid}` namespace.
-3. All document IDs (`uid`, `docId`, `assetId`, `billId`) must pass `isValidId()` (`^[a-zA-Z0-9_\-]+$`, `<= 128` chars).
-4. `ownerId` and `createdAt` are immutable after creation; `createdAt` on create and `updatedAt` on create/update must equal `request.time`.
-5. No shadow/ghost keys may be injected on create (`hasAll` + `hasOnly`) or update (`affectedKeys().hasOnly(...)`).
-6. Business profile `terms` is bounded to `<= 8` items; `bills.items` is bounded to `<= 100` items; `signature.dataUrl` is capped at `<= 100000` bytes and must begin with `data:image/(png|jpeg|webp);base64,`.
-7. `nextBillNumber` must be an integer `>= 1 && <= 99999999` and can be incremented atomically during a bill save batch.
+1. Access is restricted strictly at both the Auth Gate and Firestore Security Rules layers to verified (`email_verified == true`) Google accounts in the 4-account allowlist (`assamnetsolutions@gmail.com`, `rajibhussaindbr@gmail.com`, `aquapets.dbr@gmail.com`, `prokritsolutions@gmail.com`).
+2. All firm records are strictly partitioned under `/workspaces/{workspaceId}/...` where `workspaceId` must be one of `['primary', 'aqua-pets', 'dcg', 'prokrit']`.
+3. Every single-document ID (`billId`, `receiptId`, `cardId`, `customerId`, `presetId`, `ownerId`) must pass `isValidId()` (`^[a-zA-Z0-9_-]+$`, `1..128` chars).
+4. `ownerId`, `workspaceId`, `createdByEmail`, and `createdAt` are immutable once valid; `createdAt` on create and `updatedAt` on create/update must equal `request.time`.
+5. No shadow/ghost fields may be added on create (`hasAll` + `hasOnly`) or update (`affectedKeys().hasOnly(...)`).
+6. Bounded sizes are enforced on all strings, arrays (`terms <= 8`, `items <= 100`, `services <= 6`), numbers, and base64 image data URLs (`<= 95000` bytes).
+7. Every `allow list` query enforces `resource.data.workspaceId == workspaceId` so cross-workspace scraping is rejected by the rules.
 
-## The Dirty Dozen Adversarial Payloads
-1. Cross-user read: User B requests `GET /users/userA/bills/bill1` -> `PERMISSION_DENIED`.
-2. Cross-user list: User B requests `LIST /users/userA/bills` -> `PERMISSION_DENIED`.
-3. Spoofed ownerId: User A writes `/users/userA/bills/b1` with `ownerId: "userB"` -> `PERMISSION_DENIED`.
-4. Shadow field injection: User A creates a bill containing `"isAdmin": true` -> `PERMISSION_DENIED`.
-5. Unverified email write: User A (`email_verified: false`) writes `/users/userA/bills/b1` -> `PERMISSION_DENIED`.
-6. Oversized billNumber: `billNumber` string length `500` -> `PERMISSION_DENIED`.
-7. Poisoned ID path: `billId` containing `$bad..id!` -> `PERMISSION_DENIED`.
-8. Unbounded items array: `items` list with `101` elements -> `PERMISSION_DENIED`.
-9. Forged timestamp: `createdAt` set to a client past timestamp instead of `request.time` -> `PERMISSION_DENIED`.
-10. Immutable ownerId tamper on update: changing `ownerId` on an existing bill -> `PERMISSION_DENIED`.
-11. Signature MIME injection: `dataUrl` set to `"data:text/html;base64,PHNjcmlwdD4="` -> `PERMISSION_DENIED`.
-12. Negative/out-of-range GST rate: `gstRate: 150` or `grandTotal: -50` -> `PERMISSION_DENIED`.
+## Adversarial Payloads Denied (`PERMISSION_DENIED`)
+1. Unauthenticated read or write on any `/workspaces/{workspaceId}/...` path -> `PERMISSION_DENIED`.
+2. Non-allowlisted Google account accessing `/workspaces/dcg/bills/...` -> `PERMISSION_DENIED`.
+3. Allowlisted email with `email_verified: false` writing `/workspaces/dcg/settings/profile` -> `PERMISSION_DENIED`.
+4. Unknown `workspaceId` (e.g., `/workspaces/other/bills/b1`) -> `PERMISSION_DENIED`.
+5. Spoofed `ownerId` (`ownerId != request.auth.uid`) on document creation -> `PERMISSION_DENIED`.
+6. Shadow field injection (e.g., `"isAdmin": true`) on create or update -> `PERMISSION_DENIED`.
+7. Oversized `billNumber` or `customerName` string -> `PERMISSION_DENIED`.
+8. Poisoned document ID containing `/` or `$` -> `PERMISSION_DENIED`.
+9. Unbounded `items` array (`101` elements) -> `PERMISSION_DENIED`.
+10. Client-forged `createdAt` or `updatedAt` timestamp (`!= request.time`) -> `PERMISSION_DENIED`.
+11. Signature or card image MIME injection (e.g., `data:text/html;base64,...`) -> `PERMISSION_DENIED`.
+12. Negative `grandTotal` or out-of-range `gstRate` (`> 100`) -> `PERMISSION_DENIED`.

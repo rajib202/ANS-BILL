@@ -312,55 +312,57 @@ export const ReceiptsView: React.FC<ReceiptsViewProps> = ({
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Sub-view Bar: Builder vs Saved Receipts */}
-      <div className="no-print px-3 sm:px-5 py-2 bg-white border-b border-slate-200 shrink-0">
-        <SwipeCarousel
-          className="w-full"
-          contentClassName="flex items-center justify-between gap-2.5 min-w-max w-full"
-          fadeColor="#ffffff"
-          fadeWidth={24}
-          ariaLabel="Receipt workspace controls"
-        >
-          <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg shrink-0">
-            <button
-              type="button"
-              onClick={() => setSubView('builder')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                subView === 'builder'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ReceiptText className="w-3.5 h-3.5" />
-              Receipt Builder
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubView('history')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap tabular-nums shrink-0 ${
-                subView === 'history'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <History className="w-3.5 h-3.5" />
-              Saved Receipts ({receipts.length})
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              onNewReceipt();
-              setSubView('builder');
-              setMobilePane('editor');
-            }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white rounded-md hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-            style={{ backgroundColor: firm.accentHex }}
+      <div className="no-print bg-white border-b border-slate-200 shrink-0">
+        <div className="max-w-[1380px] mx-auto w-full px-3 sm:px-6 py-2">
+          <SwipeCarousel
+            className="w-full"
+            contentClassName="flex items-center justify-between gap-2.5 min-w-max w-full"
+            fadeColor="#ffffff"
+            fadeWidth={24}
+            ariaLabel="Receipt workspace controls"
           >
-            <FilePlus2 className="w-3.5 h-3.5" />
-            New Receipt
-          </button>
-        </SwipeCarousel>
+            <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg shrink-0">
+              <button
+                type="button"
+                onClick={() => setSubView('builder')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  subView === 'builder'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ReceiptText className="w-3.5 h-3.5" />
+                Receipt Builder
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubView('history')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap tabular-nums shrink-0 ${
+                  subView === 'history'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                Saved Receipts ({receipts.length})
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onNewReceipt();
+                setSubView('builder');
+                setMobilePane('editor');
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white rounded-md hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+              style={{ backgroundColor: firm.accentHex }}
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              New Receipt
+            </button>
+          </SwipeCarousel>
+        </div>
       </div>
 
       {/* Mobile Edit / Preview Switcher (Builder mode only) */}
@@ -391,13 +393,14 @@ export const ReceiptsView: React.FC<ReceiptsViewProps> = ({
 
       {/* BUILDER MODE */}
       {subView === 'builder' ? (
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[400px_1fr] xl:grid-cols-[420px_1fr]">
-          {/* Left Editor Panel */}
-          <div
-            className={`no-print flex flex-col bg-white border-r border-slate-200 lg:h-[calc(100vh-105px)] max-lg:h-auto overflow-hidden ${
-              mobilePane === 'preview' ? 'hidden lg:flex' : 'flex'
-            }`}
-          >
+        <div className="flex-1 min-h-0 flex flex-col lg:px-6 lg:py-4 print:p-0">
+          <div className="flex-1 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-[calc(100vh-137px)] lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden print:max-w-none print:rounded-none print:border-0 print:shadow-none grid grid-cols-1 lg:grid-cols-2">
+            {/* Left Editor Panel */}
+            <div
+              className={`no-print flex flex-col bg-white border-r border-slate-200 lg:h-full max-lg:h-auto overflow-hidden ${
+                mobilePane === 'preview' ? 'hidden lg:flex' : 'flex'
+              }`}
+            >
             <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 bg-white">
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-slate-900 truncate">
@@ -803,7 +806,7 @@ export const ReceiptsView: React.FC<ReceiptsViewProps> = ({
 
           {/* Right Live Preview Panel */}
           <div
-            className={`print-root flex flex-col bg-[#E8EEF5] lg:h-[calc(100vh-105px)] min-h-[calc(100vh-150px)] lg:overflow-hidden ${
+            className={`print-root flex flex-col bg-[#E8EEF5] lg:h-full min-h-[calc(100vh-150px)] lg:overflow-hidden ${
               mobilePane === 'editor' ? 'hidden lg:flex' : 'flex'
             }`}
           >
@@ -978,6 +981,7 @@ export const ReceiptsView: React.FC<ReceiptsViewProps> = ({
                   copyLabelMode={copyLabelMode}
                   pageRef={pageRef}
                 />
+              </div>
               </div>
             </div>
           </div>

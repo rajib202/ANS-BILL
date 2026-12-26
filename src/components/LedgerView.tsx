@@ -38,6 +38,7 @@ import {
 } from '../lib/pdfExport';
 import { StatementSheetSet } from './StatementSheet';
 import { SwipeCarousel } from './SwipeCarousel';
+import { DcgWordmark } from './BrandWordmark';
 
 interface LedgerViewProps {
   bills: SavedBill[];
@@ -917,18 +918,37 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-md border border-slate-200 bg-white flex items-center justify-center p-1 shrink-0">
+                            <div
+                              className={`flex items-center justify-center shrink-0 ${
+                                fc.id === 'prokrit'
+                                  ? 'w-9 h-9 p-0'
+                                  : fc.id === 'dcg'
+                                  ? 'w-14 h-9 p-1 rounded-md border border-slate-200 bg-white'
+                                  : fc.id === 'aqua-pets'
+                                  ? 'w-9 h-9 p-0.5 rounded-md border border-slate-200 bg-white'
+                                  : 'w-9 h-9 p-1 rounded-md border border-slate-200 bg-white'
+                              }`}
+                            >
                               <img
-                                src={fc.logoSrc}
+                                src={fc.iconLogoSrc}
                                 alt={fc.name}
                                 className="w-full h-full object-contain"
                               />
                             </div>
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold text-slate-900 truncate">
-                                  {fc.name}
-                                </span>
+                                {fc.id === 'dcg' ? (
+                                  <DcgWordmark
+                                    surface="light-surface"
+                                    heightPx={13}
+                                    maxWidth="200px"
+                                    align="left"
+                                  />
+                                ) : (
+                                  <span className="text-sm font-bold text-slate-900 truncate">
+                                    {fc.name}
+                                  </span>
+                                )}
                                 {fc.id === firm.id && (
                                   <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                                     Active

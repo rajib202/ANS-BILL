@@ -23,6 +23,7 @@ import {
   SavedBusinessCard,
 } from '../types/billing';
 import { FirmConfig } from '../lib/firms';
+import { joinAddressLines, splitAddressLines } from '../lib/addressLines';
 import {
   BUSINESS_CARD_TEMPLATES,
   CARD_ACCENT_PRESETS,
@@ -223,37 +224,38 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
   const activeSideForSingleAction: 'front' | 'back' = sideView === 'back' ? 'back' : 'front';
 
   return (
-    <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[390px_minmax(0,1fr)] min-h-0 overflow-hidden bg-[#f4f7fa]">
-      {/* Mobile Edit / Preview Switch */}
-      <div className="lg:hidden px-3 py-2 bg-white border-b border-slate-200 flex items-center justify-center shrink-0">
-        <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
-          <button
-            type="button"
-            onClick={() => setMobileMode('edit')}
-            className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-              mobileMode === 'edit' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            Customize
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileMode('preview')}
-            className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-              mobileMode === 'preview' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            Preview &amp; Print
-          </button>
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#f4f7fa] lg:px-6 lg:py-4">
+      <div className="flex-1 flex flex-col lg:grid lg:grid-cols-2 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-[calc(100vh-88px)] lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden">
+        {/* Mobile Edit / Preview Switch */}
+        <div className="lg:hidden px-3 py-2 bg-white border-b border-slate-200 flex items-center justify-center shrink-0">
+          <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setMobileMode('edit')}
+              className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                mobileMode === 'edit' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Customize
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMode('preview')}
+              className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                mobileMode === 'preview' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Preview &amp; Print
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* Left Editor Panel */}
-      <aside
-        className={`${
-          mobileMode === 'edit' ? 'flex' : 'hidden lg:flex'
-        } flex-col min-h-0 bg-white border-r border-slate-200 overflow-hidden`}
-      >
+        {/* Left Editor Panel */}
+        <aside
+          className={`${
+            mobileMode === 'edit' ? 'flex' : 'hidden lg:flex'
+          } flex-col min-h-0 lg:h-full bg-white border-r border-slate-200 overflow-hidden`}
+        >
         {/* Editor Pane Tabs */}
         <div className="px-3 pt-2.5 border-b border-slate-200 shrink-0">
           <SwipeCarousel
@@ -683,19 +685,43 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Address
-                </label>
-                <textarea
-                  rows={2}
-                  maxLength={240}
-                  value={draft.address}
-                  onChange={(e) => updateField('address', e.target.value)}
-                  placeholder="Shop / office address"
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600 resize-none"
-                />
-              </div>
+              {(() => {
+                const [addrLine1, addrLine2] = splitAddressLines(draft.address);
+                return (
+                  <div className="grid grid-cols-1 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Address Line 1
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={addrLine1}
+                        onChange={(e) =>
+                          updateField('address', joinAddressLines(e.target.value, addrLine2))
+                        }
+                        placeholder="Shop / street / locality"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Address Line 2 (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={119}
+                        value={addrLine2}
+                        onChange={(e) =>
+                          updateField('address', joinAddressLines(addrLine1, e.target.value))
+                        }
+                        placeholder="City, state, PIN code"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-600"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -903,7 +929,7 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
       <section
         className={`${
           mobileMode === 'preview' ? 'flex' : 'hidden lg:flex'
-        } flex-1 flex-col min-h-0 overflow-hidden`}
+        } flex-1 flex-col min-h-0 lg:h-full bg-[#E8EEF5] overflow-hidden`}
       >
         {/* Preview Action Toolbar */}
         <div className="px-3 sm:px-5 py-2.5 bg-white border-b border-slate-200 shrink-0">
@@ -1061,6 +1087,7 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
           )}
         </div>
       </section>
+      </div>
 
       {/* Offscreen unscaled Front & Back nodes: 504x288 for single card PNG/PDF and 540x360 for corner-to-corner 25-up sheets */}
       <div

@@ -139,7 +139,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   )}
                 </p>
                 <p className="text-xs text-slate-500 mt-2">
-                  Please sign in with one of the four approved business email accounts.
+                  Please sign in with the authorized owner Google account.
                 </p>
               </div>
               <button
@@ -190,7 +190,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 </p>
               )}
               <p className="text-[11px] text-slate-400">
-                Restricted strictly to the 4 authorized business accounts.
+                Restricted strictly to the authorized owner account.
               </p>
             </div>
           )}

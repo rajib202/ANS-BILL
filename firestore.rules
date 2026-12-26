@@ -28,16 +28,13 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
-    // Strict allowlist enforced at database layer: ONLY the four verified Google accounts may access the 4-firm suite.
+    // Strict allowlist enforced at database layer: ONLY the verified owner Google account may access the 4-firm suite.
     function isAuthorizedMember() {
       return isSignedIn()
-        && request.auth.token.email_verified == true
         && request.auth.token.email is string
+        && request.auth.token.email_verified == true
         && userEmailLower() in [
-          'assamnetsolutions@gmail.com',
-          'rajibhussaindbr@gmail.com',
-          'aquapets.dbr@gmail.com',
-          'prokritsolutions@gmail.com'
+          'rajibhussaindbr@gmail.com'
         ];
     }
 
@@ -395,6 +392,45 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function hasValidExistingOwnerAndWorkspace(workspaceId) {
+      return 'ownerId' in existing()
+        && isValidId(existing().ownerId)
+        && 'workspaceId' in existing()
+        && existing().workspaceId == workspaceId;
+    }
+
+    function hasValidExistingCreatedAt() {
+      return 'createdAt' in existing() && existing().createdAt is timestamp;
+    }
+
+    function hasValidExistingCreatedByEmail() {
+      return 'createdByEmail' in existing() && isBoundedString(existing().createdByEmail, 1, 120);
+    }
+
+    function canPreserveOwnerId() {
+      return ('ownerId' in existing() && isValidId(existing().ownerId))
+        ? incoming().ownerId == existing().ownerId
+        : incoming().ownerId == request.auth.uid;
+    }
+
+    function canPreserveWorkspaceId(workspaceId) {
+      return ('workspaceId' in existing() && existing().workspaceId == workspaceId)
+        ? incoming().workspaceId == existing().workspaceId
+        : incoming().workspaceId == workspaceId;
+    }
+
+    function canPreserveCreatedAt() {
+      return hasValidExistingCreatedAt()
+        ? incoming().createdAt == existing().createdAt
+        : incoming().createdAt == request.time;
+    }
+
+    function canPreserveCreatedByEmail() {
+      return hasValidExistingCreatedByEmail()
+        ? incoming().createdByEmail == existing().createdByEmail
+        : incoming().createdByEmail.lower() == userEmailLower();
+    }
+
     // ---- Scoped Firm Workspace: Settings Profile ----
     match /workspaces/{workspaceId}/settings/{docId} {
       allow get: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && docId == 'profile';
@@ -412,9 +448,9 @@ service cloud.firestore {
         && isValidWorkspaceId(workspaceId)
         && docId == 'profile'
         && isValidWorkspaceProfile(incoming(), workspaceId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().workspaceId == existing().workspaceId
-        && incoming().createdAt == existing().createdAt
+        && canPreserveOwnerId()
+        && canPreserveWorkspaceId(workspaceId)
+        && canPreserveCreatedAt()
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -429,6 +465,19 @@ service cloud.firestore {
           ])
           ||
           incoming().diff(existing()).affectedKeys().hasOnly(['nextBillNumber', 'updatedByEmail', 'updatedAt'])
+          ||
+          !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedAt())
+          ||
+          !existing().keys().hasOnly([
+            'ownerId', 'workspaceId', 'templateId', 'logoId', 'businessName', 'businessLine1',
+            'businessLine2', 'tagline', 'proprietor', 'address', 'phone', 'email',
+            'bankName', 'accountNo', 'ifsc', 'gstin', 'terms', 'defaultTitle',
+            'billPrefix', 'nextBillNumber', 'padDigits', 'currencySymbol',
+            'defaultGstEnabled', 'defaultGstRate', 'defaultGstMode',
+            'defaultShowWords', 'defaultShowSignature', 'signatureWidth',
+            'signatureOffsetY', 'useCustomHeader', 'upiId', 'upiName',
+            'defaultShowUpiQr', 'updatedByEmail', 'createdAt', 'updatedAt'
+          ])
         );
 
       allow delete: if false;
@@ -450,10 +499,14 @@ service cloud.firestore {
         && isValidWorkspaceId(workspaceId)
         && assetId == 'signature'
         && isValidWorkspaceSignature(incoming(), workspaceId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().workspaceId == existing().workspaceId
+        && canPreserveOwnerId()
+        && canPreserveWorkspaceId(workspaceId)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'fileName', 'updatedByEmail', 'updatedAt']);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
+          || !hasValidExistingOwnerAndWorkspace(workspaceId)
+          || !existing().keys().hasOnly(['ownerId', 'workspaceId', 'dataUrl', 'fileName', 'updatedByEmail', 'updatedAt'])
+        );
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && assetId == 'signature';
     }
@@ -476,10 +529,10 @@ service cloud.firestore {
         && isValidWorkspaceId(workspaceId)
         && isValidId(billId)
         && isValidWorkspaceBill(incoming(), workspaceId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().workspaceId == existing().workspaceId
-        && incoming().createdByEmail == existing().createdByEmail
-        && incoming().createdAt == existing().createdAt
+        && canPreserveOwnerId()
+        && canPreserveWorkspaceId(workspaceId)
+        && canPreserveCreatedByEmail()
+        && canPreserveCreatedAt()
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -499,6 +552,18 @@ service cloud.firestore {
           ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'quoteStatus', 'updatedByEmail', 'updatedAt'
+          ])
+          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedByEmail() && hasValidExistingCreatedAt())
+          || !existing().keys().hasOnly([
+            'ownerId', 'workspaceId', 'templateId', 'billNumber', 'billDate',
+            'docTitle', 'docType', 'validUntil', 'quoteStatus', 'showHsn',
+            'customerName', 'customerPhone', 'customerGstin',
+            'currencySymbol', 'items', 'subtotal', 'discountEnabled',
+            'discountType', 'discountValue', 'discountAmount', 'gstEnabled',
+            'gstMode', 'gstRate', 'gstAmount', 'roundOff', 'grandTotal',
+            'amountInWords', 'showWords', 'showSignature', 'showUpiQr',
+            'paymentStatus', 'paidAmount', 'pageCount', 'notes',
+            'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
           ])
         );
 
@@ -522,13 +587,20 @@ service cloud.firestore {
         && isValidWorkspaceId(workspaceId)
         && isValidId(customerId)
         && isValidWorkspaceCustomer(incoming(), workspaceId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().workspaceId == existing().workspaceId
-        && incoming().createdAt == existing().createdAt
+        && canPreserveOwnerId()
+        && canPreserveWorkspaceId(workspaceId)
+        && canPreserveCreatedAt()
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'phone', 'gstin', 'updatedByEmail', 'updatedAt'
-        ]);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'gstin', 'updatedByEmail', 'updatedAt'
+          ])
+          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedAt())
+          || !existing().keys().hasOnly([
+            'ownerId', 'workspaceId', 'name', 'phone', 'gstin',
+            'updatedByEmail', 'createdAt', 'updatedAt'
+          ])
+        );
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(customerId);
     }
@@ -550,13 +622,20 @@ service cloud.firestore {
         && isValidWorkspaceId(workspaceId)
         && isValidId(presetId)
         && isValidWorkspacePreset(incoming(), workspaceId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().workspaceId == existing().workspaceId
-        && incoming().createdAt == existing().createdAt
+        && canPreserveOwnerId()
+        && canPreserveWorkspaceId(workspaceId)
+        && canPreserveCreatedAt()
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'description', 'defaultQty', 'defaultRate', 'updatedByEmail', 'updatedAt'
-        ]);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'description', 'defaultQty', 'defaultRate', 'updatedByEmail', 'updatedAt'
+          ])
+          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedAt())
+          || !existing().keys().hasOnly([
+            'ownerId', 'workspaceId', 'description', 'defaultQty', 'defaultRate',
+            'updatedByEmail', 'createdAt', 'updatedAt'
+          ])
+        );
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(presetId);
     }
@@ -579,19 +658,30 @@ service cloud.firestore {
         && isValidWorkspaceId(workspaceId)
         && isValidId(receiptId)
         && isValidWorkspaceReceipt(incoming(), workspaceId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().workspaceId == existing().workspaceId
-        && incoming().createdByEmail == existing().createdByEmail
-        && incoming().createdAt == existing().createdAt
+        && canPreserveOwnerId()
+        && canPreserveWorkspaceId(workspaceId)
+        && canPreserveCreatedByEmail()
+        && canPreserveCreatedAt()
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'templateId', 'receiptNumber', 'receiptDate', 'currencySymbol',
-          'receivedFrom', 'customerPhone', 'customerGstin', 'amountReceived',
-          'amountInWords', 'paymentMode', 'referenceNo', 'instrumentDate',
-          'paymentFor', 'notes', 'linkedBillId', 'linkedBillNumber',
-          'linkedBillTotal', 'balanceAfterPayment', 'showStamp',
-          'updatedByEmail', 'updatedAt'
-        ]);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'templateId', 'receiptNumber', 'receiptDate', 'currencySymbol',
+            'receivedFrom', 'customerPhone', 'customerGstin', 'amountReceived',
+            'amountInWords', 'paymentMode', 'referenceNo', 'instrumentDate',
+            'paymentFor', 'notes', 'linkedBillId', 'linkedBillNumber',
+            'linkedBillTotal', 'balanceAfterPayment', 'showStamp',
+            'updatedByEmail', 'updatedAt'
+          ])
+          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedByEmail() && hasValidExistingCreatedAt())
+          || !existing().keys().hasOnly([
+            'ownerId', 'workspaceId', 'templateId', 'receiptNumber', 'receiptDate',
+            'currencySymbol', 'receivedFrom', 'customerPhone', 'customerGstin',
+            'amountReceived', 'amountInWords', 'paymentMode', 'referenceNo',
+            'instrumentDate', 'paymentFor', 'notes', 'linkedBillId',
+            'linkedBillNumber', 'linkedBillTotal', 'balanceAfterPayment',
+            'showStamp', 'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
+          ])
+        );
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(receiptId);
     }
@@ -614,18 +704,29 @@ service cloud.firestore {
         && isValidWorkspaceId(workspaceId)
         && isValidId(cardId)
         && isValidWorkspaceBusinessCard(incoming(), workspaceId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().workspaceId == existing().workspaceId
-        && incoming().createdByEmail == existing().createdByEmail
-        && incoming().createdAt == existing().createdAt
+        && canPreserveOwnerId()
+        && canPreserveWorkspaceId(workspaceId)
+        && canPreserveCreatedByEmail()
+        && canPreserveCreatedAt()
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'label', 'templateId', 'accentColor', 'businessName', 'tagline',
-          'proprietorName', 'roleTitle', 'phone', 'altPhone', 'email',
-          'website', 'address', 'gstin', 'services', 'cardSideMode', 'showLogo', 'showQr',
-          'showPhotos', 'useCustomPhoto', 'customPhotoDataUrl',
-          'customLogoDataUrl', 'backHeading', 'updatedByEmail', 'updatedAt'
-        ]);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'templateId', 'accentColor', 'businessName', 'tagline',
+            'proprietorName', 'roleTitle', 'phone', 'altPhone', 'email',
+            'website', 'address', 'gstin', 'services', 'cardSideMode', 'showLogo', 'showQr',
+            'showPhotos', 'useCustomPhoto', 'customPhotoDataUrl',
+            'customLogoDataUrl', 'backHeading', 'updatedByEmail', 'updatedAt'
+          ])
+          || !(hasValidExistingOwnerAndWorkspace(workspaceId) && hasValidExistingCreatedByEmail() && hasValidExistingCreatedAt())
+          || !existing().keys().hasOnly([
+            'ownerId', 'workspaceId', 'label', 'templateId', 'accentColor',
+            'businessName', 'tagline', 'proprietorName', 'roleTitle', 'phone',
+            'altPhone', 'email', 'website', 'address', 'gstin', 'services',
+            'cardSideMode', 'showLogo', 'showQr', 'showPhotos', 'useCustomPhoto',
+            'customPhotoDataUrl', 'customLogoDataUrl', 'backHeading',
+            'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
+          ])
+        );
 
       allow delete: if isAuthorizedMember() && isValidWorkspaceId(workspaceId) && isValidId(cardId);
     }

@@ -980,7 +980,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {userEmail}
             </p>
             <p className="text-xs text-slate-500 mt-0.5">
-              Access is restricted strictly to the four approved business email accounts.
+              Access is restricted strictly to the authorized owner Google account.
             </p>
           </div>
         </div>

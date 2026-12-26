@@ -476,7 +476,7 @@ function AppContent() {
         return;
       }
 
-      // Immediately reject and sign out any account outside the strict 4-email allowlist
+      // Immediately reject and sign out any account outside the strict owner allowlist
       if (!nextUser.emailVerified || !isAuthorizedEmail(nextUser.email)) {
         loadRequestRef.current += 1;
         const attempted = nextUser.email || null;
@@ -1839,7 +1839,7 @@ function AppContent() {
     }
   };
 
-  // STRICT AUTH GATE: Nobody outside the 4 allowlisted verified Google accounts enters the app!
+  // STRICT AUTH GATE: Nobody outside the allowlisted verified Google account enters the app!
   if (!authReady) {
     return <AuthGate mode="loading" authBusy={false} onSignIn={handleSignIn} />;
   }

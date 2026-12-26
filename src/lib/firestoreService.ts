@@ -10,6 +10,7 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  type Transaction,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -664,6 +665,189 @@ const PROFILE_ALLOWED_KEYS = new Set([
   'updatedAt',
 ]);
 
+const SIGNATURE_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'workspaceId',
+  'dataUrl',
+  'fileName',
+  'updatedByEmail',
+  'updatedAt',
+]);
+
+const BILL_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'workspaceId',
+  'templateId',
+  'billNumber',
+  'billDate',
+  'docTitle',
+  'docType',
+  'validUntil',
+  'quoteStatus',
+  'showHsn',
+  'customerName',
+  'customerPhone',
+  'customerGstin',
+  'currencySymbol',
+  'items',
+  'subtotal',
+  'discountEnabled',
+  'discountType',
+  'discountValue',
+  'discountAmount',
+  'gstEnabled',
+  'gstMode',
+  'gstRate',
+  'gstAmount',
+  'roundOff',
+  'grandTotal',
+  'amountInWords',
+  'showWords',
+  'showSignature',
+  'showUpiQr',
+  'paymentStatus',
+  'paidAmount',
+  'pageCount',
+  'notes',
+  'createdByEmail',
+  'updatedByEmail',
+  'createdAt',
+  'updatedAt',
+]);
+
+const CUSTOMER_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'workspaceId',
+  'name',
+  'phone',
+  'gstin',
+  'updatedByEmail',
+  'createdAt',
+  'updatedAt',
+]);
+
+const PRESET_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'workspaceId',
+  'description',
+  'defaultQty',
+  'defaultRate',
+  'updatedByEmail',
+  'createdAt',
+  'updatedAt',
+]);
+
+const RECEIPT_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'workspaceId',
+  'templateId',
+  'receiptNumber',
+  'receiptDate',
+  'currencySymbol',
+  'receivedFrom',
+  'customerPhone',
+  'customerGstin',
+  'amountReceived',
+  'amountInWords',
+  'paymentMode',
+  'referenceNo',
+  'instrumentDate',
+  'paymentFor',
+  'notes',
+  'linkedBillId',
+  'linkedBillNumber',
+  'linkedBillTotal',
+  'balanceAfterPayment',
+  'showStamp',
+  'createdByEmail',
+  'updatedByEmail',
+  'createdAt',
+  'updatedAt',
+]);
+
+const CARD_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'workspaceId',
+  'label',
+  'templateId',
+  'accentColor',
+  'businessName',
+  'tagline',
+  'proprietorName',
+  'roleTitle',
+  'phone',
+  'altPhone',
+  'email',
+  'website',
+  'address',
+  'gstin',
+  'services',
+  'cardSideMode',
+  'showLogo',
+  'showQr',
+  'showPhotos',
+  'useCustomPhoto',
+  'customPhotoDataUrl',
+  'customLogoDataUrl',
+  'backHeading',
+  'createdByEmail',
+  'updatedByEmail',
+  'createdAt',
+  'updatedAt',
+]);
+
+const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_\-]{1,128}$/;
+
+function isCleanExistingDoc(
+  d: Record<string, unknown>,
+  workspaceId: FirmWorkspaceId,
+  allowedKeys: Set<string>,
+  options: { requireCreatedAt?: boolean; requireCreatedByEmail?: boolean } = {}
+): boolean {
+  const { requireCreatedAt = true, requireCreatedByEmail = false } = options;
+  if (!Object.keys(d).every((k) => allowedKeys.has(k))) return false;
+  if (typeof d.ownerId !== 'string' || !SAFE_DOC_ID_RE.test(d.ownerId)) return false;
+  if (d.workspaceId !== workspaceId) return false;
+  if (requireCreatedAt && !(d.createdAt instanceof Timestamp)) return false;
+  if (
+    requireCreatedByEmail &&
+    (typeof d.createdByEmail !== 'string' ||
+      d.createdByEmail.length < 1 ||
+      d.createdByEmail.length > 120)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function resolveImmutableFieldsForHeal(
+  d: Record<string, unknown>,
+  resolvedUid: string,
+  workspaceId: FirmWorkspaceId,
+  normalizedEmail: string,
+  options: { includeCreatedAt?: boolean; includeCreatedByEmail?: boolean } = {}
+): Record<string, unknown> {
+  const { includeCreatedAt = true, includeCreatedByEmail = false } = options;
+  const ownerId =
+    typeof d.ownerId === 'string' && SAFE_DOC_ID_RE.test(d.ownerId) ? d.ownerId : resolvedUid;
+  const res: Record<string, unknown> = {
+    ownerId,
+    workspaceId,
+  };
+  if (includeCreatedAt) {
+    res.createdAt = d.createdAt instanceof Timestamp ? d.createdAt : serverTimestamp();
+  }
+  if (includeCreatedByEmail) {
+    res.createdByEmail =
+      typeof d.createdByEmail === 'string' &&
+      d.createdByEmail.length >= 1 &&
+      d.createdByEmail.length <= 120
+        ? d.createdByEmail
+        : normalizedEmail;
+  }
+  return res;
+}
+
 function isExistingProfileValidForFastUpdate(
   p: Record<string, unknown>,
   workspaceId: FirmWorkspaceId,
@@ -673,7 +857,7 @@ function isExistingProfileValidForFastUpdate(
   return (
     Object.keys(p).every((k) => PROFILE_ALLOWED_KEYS.has(k)) &&
     typeof p.ownerId === 'string' &&
-    /^[a-zA-Z0-9_\-]{1,128}$/.test(p.ownerId) &&
+    SAFE_DOC_ID_RE.test(p.ownerId) &&
     p.workspaceId === workspaceId &&
     typeof p.templateId === 'string' &&
     normalizeTemplateId(p.templateId, 'original') === p.templateId &&
@@ -764,13 +948,20 @@ export async function saveBusinessProfile(
       } else {
         const existingData = snap.data();
         const existingOwner =
-          typeof existingData.ownerId === 'string' && existingData.ownerId
+          typeof existingData.ownerId === 'string' && SAFE_DOC_ID_RE.test(existingData.ownerId)
             ? existingData.ownerId
             : resolvedUid;
-        tx.update(
-          ref,
-          buildProfilePayload(workspaceId, existingOwner, resolvedEmail, profile, false)
-        );
+        if (isCleanExistingDoc(existingData, workspaceId, PROFILE_ALLOWED_KEYS)) {
+          tx.update(
+            ref,
+            buildProfilePayload(workspaceId, existingOwner, resolvedEmail, profile, false)
+          );
+        } else {
+          tx.set(ref, {
+            ...buildProfilePayload(workspaceId, existingOwner, resolvedEmail, profile, false),
+            ...resolveImmutableFieldsForHeal(existingData, resolvedUid, workspaceId, resolvedEmail),
+          });
+        }
       }
     });
   } catch (error) {
@@ -801,22 +992,38 @@ export async function saveSignatureAsset(
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       const safeFileName = clampStr(fileName || 'signature.png', 120);
+      const mutableSig = {
+        dataUrl: trimmedUrl,
+        fileName: safeFileName,
+        updatedByEmail: normalizedEmail,
+        updatedAt: serverTimestamp(),
+      };
       if (!snap.exists()) {
         tx.set(ref, {
           ownerId: resolvedUid,
           workspaceId,
-          dataUrl: trimmedUrl,
-          fileName: safeFileName,
-          updatedByEmail: normalizedEmail,
-          updatedAt: serverTimestamp(),
+          ...mutableSig,
         });
       } else {
-        tx.update(ref, {
-          dataUrl: trimmedUrl,
-          fileName: safeFileName,
-          updatedByEmail: normalizedEmail,
-          updatedAt: serverTimestamp(),
-        });
+        const existingData = snap.data();
+        if (
+          isCleanExistingDoc(existingData, workspaceId, SIGNATURE_ALLOWED_KEYS, {
+            requireCreatedAt: false,
+          })
+        ) {
+          tx.update(ref, mutableSig);
+        } else {
+          tx.set(ref, {
+            ...resolveImmutableFieldsForHeal(
+              existingData,
+              resolvedUid,
+              workspaceId,
+              normalizedEmail,
+              { includeCreatedAt: false }
+            ),
+            ...mutableSig,
+          });
+        }
       }
     });
   } catch (error) {
@@ -951,8 +1158,10 @@ export async function saveSharedBill(
 
         if (docType === 'bill' && profileSnap && profileSnap.exists()) {
           const existingProfile = profileSnap.data();
-          const existingSeq = Number(existingProfile.nextBillNumber ?? BILL_FY_START_SEQUENCE);
-          const baselineSeq = Math.max(BILL_FY_START_SEQUENCE, Math.floor(existingSeq));
+          const rawExistingSeq = Number(existingProfile.nextBillNumber ?? BILL_FY_START_SEQUENCE);
+          const baselineSeq = Number.isFinite(rawExistingSeq)
+            ? Math.min(99999999, Math.max(BILL_FY_START_SEQUENCE, Math.floor(rawExistingSeq)))
+            : BILL_FY_START_SEQUENCE;
           resultingNextSeq =
             savedCurrentFySeq !== null && Number.isFinite(savedCurrentFySeq)
               ? Math.min(99999999, Math.max(baselineSeq, savedCurrentFySeq + 1))
@@ -973,26 +1182,36 @@ export async function saveSharedBill(
             });
           } else {
             const existingOwner =
-              typeof existingProfile.ownerId === 'string' && existingProfile.ownerId
+              typeof existingProfile.ownerId === 'string' && SAFE_DOC_ID_RE.test(existingProfile.ownerId)
                 ? existingProfile.ownerId
                 : resolvedUid;
             const healed = parseProfileData(existingProfile, existingOwner, workspaceId);
-            tx.update(
-              profileRef,
-              buildProfilePayload(
-                workspaceId,
-                existingOwner,
-                normalizedEmail,
-                {
-                  ...healed,
-                  logoId: firm.logoId,
-                  billPrefix: firm.billPrefix,
-                  padDigits: 3,
-                  nextBillNumber: resultingNextSeq,
-                },
-                false
-              )
+            const healedPayload = buildProfilePayload(
+              workspaceId,
+              existingOwner,
+              normalizedEmail,
+              {
+                ...healed,
+                logoId: firm.logoId,
+                billPrefix: firm.billPrefix,
+                padDigits: 3,
+                nextBillNumber: resultingNextSeq,
+              },
+              false
             );
+            if (isCleanExistingDoc(existingProfile, workspaceId, PROFILE_ALLOWED_KEYS)) {
+              tx.update(profileRef, healedPayload);
+            } else {
+              tx.set(profileRef, {
+                ...healedPayload,
+                ...resolveImmutableFieldsForHeal(
+                  existingProfile,
+                  resolvedUid,
+                  workspaceId,
+                  normalizedEmail
+                ),
+              });
+            }
           }
         } else if (docType === 'bill') {
           resultingNextSeq =
@@ -1028,9 +1247,28 @@ export async function saveSharedBill(
           });
         } else {
           const ed = existingSnap.data();
-          storedOwnerId = String(ed.ownerId || resolvedUid);
-          storedCreatorEmail = String(ed.createdByEmail || normalizedEmail);
-          tx.update(billRef, mutableFields);
+          const immutable = resolveImmutableFieldsForHeal(
+            ed,
+            resolvedUid,
+            workspaceId,
+            normalizedEmail,
+            { includeCreatedAt: true, includeCreatedByEmail: true }
+          );
+          storedOwnerId = String(immutable.ownerId);
+          storedCreatorEmail = String(immutable.createdByEmail);
+          if (
+            isCleanExistingDoc(ed, workspaceId, BILL_ALLOWED_KEYS, {
+              requireCreatedAt: true,
+              requireCreatedByEmail: true,
+            })
+          ) {
+            tx.update(billRef, mutableFields);
+          } else {
+            tx.set(billRef, {
+              ...immutable,
+              ...mutableFields,
+            });
+          }
         }
       }
     });
@@ -1085,6 +1323,125 @@ export async function saveSharedBill(
   };
 }
 
+function applyBillPatchInTx(
+  tx: Transaction,
+  billRef: ReturnType<typeof doc>,
+  bd: Record<string, unknown>,
+  patch: Record<string, unknown>,
+  workspaceId: FirmWorkspaceId,
+  actorUid: string,
+  actorEmail: string
+): void {
+  const firm = getFirmConfig(workspaceId);
+  const cleanMeta = isCleanExistingDoc(bd, workspaceId, BILL_ALLOWED_KEYS, {
+    requireCreatedAt: true,
+    requireCreatedByEmail: true,
+  });
+  const hasCoreValid =
+    cleanMeta &&
+    typeof bd.billNumber === 'string' &&
+    bd.billNumber.length >= 1 &&
+    bd.billNumber.length <= 40 &&
+    typeof bd.billDate === 'string' &&
+    bd.billDate.length >= 1 &&
+    bd.billDate.length <= 20 &&
+    typeof bd.docTitle === 'string' &&
+    bd.docTitle.length >= 1 &&
+    bd.docTitle.length <= 40 &&
+    typeof bd.templateId === 'string' &&
+    normalizeTemplateId(bd.templateId, firm.defaultTemplateId) === bd.templateId &&
+    typeof bd.currencySymbol === 'string' &&
+    bd.currencySymbol.length >= 1 &&
+    bd.currencySymbol.length <= 5 &&
+    typeof bd.subtotal === 'number' &&
+    typeof bd.grandTotal === 'number' &&
+    typeof bd.roundOff === 'number' &&
+    bd.roundOff >= -1 &&
+    bd.roundOff <= 1 &&
+    typeof bd.pageCount === 'number' &&
+    Number.isInteger(bd.pageCount) &&
+    bd.pageCount >= 1 &&
+    bd.pageCount <= 20 &&
+    Array.isArray(bd.items);
+
+  if (hasCoreValid) {
+    tx.update(billRef, patch);
+    return;
+  }
+
+  const normalizedEmail = resolveActorEmail(actorEmail);
+  const resolvedUid = resolveActorUid(actorUid);
+  const immutable = resolveImmutableFieldsForHeal(bd, resolvedUid, workspaceId, normalizedEmail, {
+    includeCreatedAt: true,
+    includeCreatedByEmail: true,
+  });
+  const mapped = mapBillDoc(
+    billRef.id,
+    bd,
+    resolvedUid,
+    normalizedEmail,
+    firm.defaultTemplateId
+  );
+  const safeBillDate =
+    clampStr(String(mapped.billDate ?? '').trim() || new Date().toISOString().slice(0, 10), 20);
+  const safeBillNumber = clampStr(
+    String(mapped.billNumber ?? '').trim() ||
+      `${firm.billPrefix}${mapped.docType === 'quote' ? 'Q' : ''}${getIndianFinancialYearCode(safeBillDate)}${BILL_FY_START_SEQUENCE}`,
+    40
+  );
+  const safeItems = (mapped.items || []).slice(0, 100).map((it, idx) => ({
+    id:
+      clampStr(String(it.id || `row_${idx}`).replace(/[^a-zA-Z0-9_\-]/g, '_'), 64) ||
+      `row_${idx}`,
+    description: clampStr(it.description || '', 300),
+    hsnCode: clampStr(String(it.hsnCode ?? '').trim().toUpperCase(), 20),
+    qty: clampStr(String(it.qty ?? ''), 20),
+    rate: clampStr(String(it.rate ?? ''), 20),
+    amount: clampNum(it.amount, 0, 1000000000),
+  }));
+
+  tx.set(billRef, {
+    ...immutable,
+    templateId: mapped.templateId,
+    billNumber: safeBillNumber,
+    billDate: safeBillDate,
+    docTitle: clampStr(
+      String(mapped.docTitle ?? '').trim() ||
+        (mapped.docType === 'quote' ? 'QUOTATION' : 'BILL / CASH MEMO'),
+      40
+    ),
+    docType: mapped.docType,
+    validUntil: mapped.docType === 'quote' ? clampStr(mapped.validUntil || '', 20) : '',
+    quoteStatus: mapped.docType === 'quote' ? mapped.quoteStatus : 'draft',
+    showHsn: Boolean(mapped.showHsn),
+    customerName: clampStr(mapped.customerName || '', 300),
+    customerPhone: clampStr(mapped.customerPhone || '', 30),
+    customerGstin: clampStr(String(mapped.customerGstin || '').toUpperCase(), 30),
+    currencySymbol: clampStr(String(mapped.currencySymbol ?? '').trim() || '₹', 5),
+    items: safeItems,
+    subtotal: clampNum(mapped.subtotal, 0, 1000000000),
+    discountEnabled: Boolean(mapped.discountEnabled),
+    discountType: mapped.discountType === 'percent' ? 'percent' : 'flat',
+    discountValue: clampNum(mapped.discountValue, 0, 1000000000),
+    discountAmount: clampNum(mapped.discountAmount, 0, 1000000000),
+    gstEnabled: Boolean(mapped.gstEnabled),
+    gstMode: mapped.gstMode === 'IGST' ? 'IGST' : 'CGST_SGST',
+    gstRate: clampNum(mapped.gstRate, 0, 100),
+    gstAmount: clampNum(mapped.gstAmount, 0, 1000000000),
+    roundOff: clampNum(mapped.roundOff, -1, 1),
+    grandTotal: clampNum(mapped.grandTotal, 0, 1000000000),
+    amountInWords: clampStr(mapped.amountInWords || '', 300),
+    showWords: Boolean(mapped.showWords),
+    showSignature: Boolean(mapped.showSignature),
+    showUpiQr: Boolean(mapped.showUpiQr),
+    paymentStatus: mapped.paymentStatus,
+    paidAmount: clampNum(mapped.paidAmount, 0, 1000000000),
+    pageCount: Math.max(1, Math.min(20, Math.round(mapped.pageCount || 1))),
+    notes: clampStr(mapped.notes || '', 300),
+    ...patch,
+  });
+}
+
 export async function updateBillPaymentStatus(
   billId: string,
   actorEmail: string,
@@ -1095,18 +1452,28 @@ export async function updateBillPaymentStatus(
   const safeId = sanitizeDocId(billId, 'bill');
   const path = `workspaces/${workspaceId}/bills/${safeId}`;
   const ref = doc(db, 'workspaces', workspaceId, 'bills', safeId);
+  const resolvedUid = resolveActorUid('');
+  const normalizedEmail = resolveActorEmail(actorEmail);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         throw new Error('Bill not found.');
       }
-      tx.update(ref, {
-        paymentStatus,
-        paidAmount: clampNum(paidAmount, 0, 1000000000),
-        updatedByEmail: resolveActorEmail(actorEmail),
-        updatedAt: serverTimestamp(),
-      });
+      applyBillPatchInTx(
+        tx,
+        ref,
+        snap.data(),
+        {
+          paymentStatus,
+          paidAmount: clampNum(paidAmount, 0, 1000000000),
+          updatedByEmail: normalizedEmail,
+          updatedAt: serverTimestamp(),
+        },
+        workspaceId,
+        resolvedUid,
+        normalizedEmail
+      );
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1122,17 +1489,27 @@ export async function updateQuoteStatus(
   const safeId = sanitizeDocId(billId, 'bill');
   const path = `workspaces/${workspaceId}/bills/${safeId}`;
   const ref = doc(db, 'workspaces', workspaceId, 'bills', safeId);
+  const resolvedUid = resolveActorUid('');
+  const normalizedEmail = resolveActorEmail(actorEmail);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         throw new Error('Quote not found.');
       }
-      tx.update(ref, {
-        quoteStatus,
-        updatedByEmail: resolveActorEmail(actorEmail),
-        updatedAt: serverTimestamp(),
-      });
+      applyBillPatchInTx(
+        tx,
+        ref,
+        snap.data(),
+        {
+          quoteStatus,
+          updatedByEmail: normalizedEmail,
+          updatedAt: serverTimestamp(),
+        },
+        workspaceId,
+        resolvedUid,
+        normalizedEmail
+      );
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1175,26 +1552,32 @@ export async function saveWorkspaceCustomer(
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
+      const mutableCustomer = {
+        name: cleanName,
+        phone: cleanPhone,
+        gstin: cleanGstin,
+        updatedByEmail: normalizedEmail,
+        updatedAt: serverTimestamp(),
+      };
       if (!snap.exists()) {
         tx.set(ref, {
           ownerId: resolvedUid,
           workspaceId,
-          name: cleanName,
-          phone: cleanPhone,
-          gstin: cleanGstin,
-          updatedByEmail: normalizedEmail,
+          ...mutableCustomer,
           createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
       } else {
-        storedOwner = String(snap.data().ownerId || resolvedUid);
-        tx.update(ref, {
-          name: cleanName,
-          phone: cleanPhone,
-          gstin: cleanGstin,
-          updatedByEmail: normalizedEmail,
-          updatedAt: serverTimestamp(),
-        });
+        const ed = snap.data();
+        const immutable = resolveImmutableFieldsForHeal(ed, resolvedUid, workspaceId, normalizedEmail);
+        storedOwner = String(immutable.ownerId);
+        if (isCleanExistingDoc(ed, workspaceId, CUSTOMER_ALLOWED_KEYS)) {
+          tx.update(ref, mutableCustomer);
+        } else {
+          tx.set(ref, {
+            ...immutable,
+            ...mutableCustomer,
+          });
+        }
       }
     });
   } catch (error) {
@@ -1250,26 +1633,32 @@ export async function saveWorkspacePreset(
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
+      const mutablePreset = {
+        description: cleanDescription,
+        defaultQty: cleanQty,
+        defaultRate: cleanRate,
+        updatedByEmail: normalizedEmail,
+        updatedAt: serverTimestamp(),
+      };
       if (!snap.exists()) {
         tx.set(ref, {
           ownerId: resolvedUid,
           workspaceId,
-          description: cleanDescription,
-          defaultQty: cleanQty,
-          defaultRate: cleanRate,
-          updatedByEmail: normalizedEmail,
+          ...mutablePreset,
           createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
       } else {
-        storedOwner = String(snap.data().ownerId || resolvedUid);
-        tx.update(ref, {
-          description: cleanDescription,
-          defaultQty: cleanQty,
-          defaultRate: cleanRate,
-          updatedByEmail: normalizedEmail,
-          updatedAt: serverTimestamp(),
-        });
+        const ed = snap.data();
+        const immutable = resolveImmutableFieldsForHeal(ed, resolvedUid, workspaceId, normalizedEmail);
+        storedOwner = String(immutable.ownerId);
+        if (isCleanExistingDoc(ed, workspaceId, PRESET_ALLOWED_KEYS)) {
+          tx.update(ref, mutablePreset);
+        } else {
+          tx.set(ref, {
+            ...immutable,
+            ...mutablePreset,
+          });
+        }
       }
     });
   } catch (error) {
@@ -1458,9 +1847,28 @@ export async function saveWorkspaceReceipt(
           ...mutableFields,
         });
       } else if (prevData) {
-        storedOwnerId = String(prevData.ownerId || resolvedUid);
-        storedCreatorEmail = String(prevData.createdByEmail || normalizedEmail);
-        tx.update(receiptRef, mutableFields);
+        const immutable = resolveImmutableFieldsForHeal(
+          prevData,
+          resolvedUid,
+          workspaceId,
+          normalizedEmail,
+          { includeCreatedAt: true, includeCreatedByEmail: true }
+        );
+        storedOwnerId = String(immutable.ownerId);
+        storedCreatorEmail = String(immutable.createdByEmail);
+        if (
+          isCleanExistingDoc(prevData, workspaceId, RECEIPT_ALLOWED_KEYS, {
+            requireCreatedAt: true,
+            requireCreatedByEmail: true,
+          })
+        ) {
+          tx.update(receiptRef, mutableFields);
+        } else {
+          tx.set(receiptRef, {
+            ...immutable,
+            ...mutableFields,
+          });
+        }
       }
 
       // If editing and the previous linked bill was unlinked or swapped, revert its paidAmount
@@ -1481,12 +1889,20 @@ export async function saveWorkspaceReceipt(
             ? 'partial'
             : 'unpaid';
 
-        tx.update(prevBillRef, {
-          paymentStatus: revertedStatus,
-          paidAmount: clampNum(revertedPaid, 0, 1000000000),
-          updatedByEmail: normalizedEmail,
-          updatedAt: serverTimestamp(),
-        });
+        applyBillPatchInTx(
+          tx,
+          prevBillRef,
+          pbd,
+          {
+            paymentStatus: revertedStatus,
+            paidAmount: clampNum(revertedPaid, 0, 1000000000),
+            updatedByEmail: normalizedEmail,
+            updatedAt: serverTimestamp(),
+          },
+          workspaceId,
+          resolvedUid,
+          normalizedEmail
+        );
         updatedBillPayments.push({
           billId: prevLinkedBillId,
           paymentStatus: revertedStatus,
@@ -1516,12 +1932,20 @@ export async function saveWorkspaceReceipt(
             ? 'partial'
             : 'unpaid';
 
-        tx.update(billRef, {
-          paymentStatus: nextStatus,
-          paidAmount: clampNum(nextPaid, 0, 1000000000),
-          updatedByEmail: normalizedEmail,
-          updatedAt: serverTimestamp(),
-        });
+        applyBillPatchInTx(
+          tx,
+          billRef,
+          bd,
+          {
+            paymentStatus: nextStatus,
+            paidAmount: clampNum(nextPaid, 0, 1000000000),
+            updatedByEmail: normalizedEmail,
+            updatedAt: serverTimestamp(),
+          },
+          workspaceId,
+          resolvedUid,
+          normalizedEmail
+        );
         updatedBillPayment = {
           billId: targetBillId,
           paymentStatus: nextStatus,
@@ -1619,12 +2043,20 @@ export async function deleteWorkspaceReceipt(
             ? 'partial'
             : 'unpaid';
 
-        tx.update(billRef, {
-          paymentStatus: nextStatus,
-          paidAmount: clampNum(nextPaid, 0, 1000000000),
-          updatedByEmail: normalizedEmail,
-          updatedAt: serverTimestamp(),
-        });
+        applyBillPatchInTx(
+          tx,
+          billRef,
+          bd,
+          {
+            paymentStatus: nextStatus,
+            paidAmount: clampNum(nextPaid, 0, 1000000000),
+            updatedByEmail: normalizedEmail,
+            updatedAt: serverTimestamp(),
+          },
+          workspaceId,
+          resolveActorUid(''),
+          normalizedEmail
+        );
         updatedBillPayment = {
           billId: linkedBillId,
           paymentStatus: nextStatus,
@@ -1897,10 +2329,29 @@ export async function saveWorkspaceBusinessCard(
         });
       } else {
         const ed = existingSnap.data();
-        storedOwnerId = String(ed.ownerId || resolvedUid);
-        storedCreatorEmail = String(ed.createdByEmail || normalizedEmail);
+        const immutable = resolveImmutableFieldsForHeal(
+          ed,
+          resolvedUid,
+          workspaceId,
+          normalizedEmail,
+          { includeCreatedAt: true, includeCreatedByEmail: true }
+        );
+        storedOwnerId = String(immutable.ownerId);
+        storedCreatorEmail = String(immutable.createdByEmail);
         storedCreatedAtMs = toMillis(ed.createdAt) || storedCreatedAtMs;
-        tx.update(cardRef, mutableFields);
+        if (
+          isCleanExistingDoc(ed, workspaceId, CARD_ALLOWED_KEYS, {
+            requireCreatedAt: true,
+            requireCreatedByEmail: true,
+          })
+        ) {
+          tx.update(cardRef, mutableFields);
+        } else {
+          tx.set(cardRef, {
+            ...immutable,
+            ...mutableFields,
+          });
+        }
       }
     });
   } catch (error) {

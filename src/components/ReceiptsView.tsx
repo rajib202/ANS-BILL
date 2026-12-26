@@ -394,10 +394,10 @@ export const ReceiptsView: React.FC<ReceiptsViewProps> = ({
       {/* BUILDER MODE */}
       {subView === 'builder' ? (
         <div className="flex-1 min-h-0 flex flex-col lg:px-6 lg:py-4 print:p-0">
-          <div className="flex-1 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-[calc(100vh-137px)] lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden print:max-w-none print:rounded-none print:border-0 print:shadow-none grid grid-cols-1 lg:grid-cols-2">
+          <div className="print-grid flex-1 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-full lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden print:max-w-none print:rounded-none print:border-0 print:shadow-none grid grid-cols-1 lg:grid-cols-2">
             {/* Left Editor Panel */}
             <div
-              className={`no-print flex flex-col bg-white border-r border-slate-200 lg:h-full max-lg:h-auto overflow-hidden ${
+              className={`no-print flex flex-col bg-white border-r border-slate-200 min-h-0 lg:h-full max-lg:h-auto overflow-hidden ${
                 mobilePane === 'preview' ? 'hidden lg:flex' : 'flex'
               }`}
             >
@@ -806,159 +806,168 @@ export const ReceiptsView: React.FC<ReceiptsViewProps> = ({
 
           {/* Right Live Preview Panel */}
           <div
-            className={`print-root flex flex-col bg-[#E8EEF5] lg:h-full min-h-[calc(100vh-150px)] lg:overflow-hidden ${
+            className={`print-root flex flex-col bg-[#E8EEF5] min-h-0 lg:h-full max-lg:min-h-[calc(100vh-150px)] lg:overflow-hidden ${
               mobilePane === 'editor' ? 'hidden lg:flex' : 'flex'
             }`}
           >
             {/* Preview Toolbar */}
-            <div className="no-print min-h-[46px] px-3 sm:px-4 py-1.5 bg-white/95 border-b border-slate-200 shrink-0">
-              <SwipeCarousel
-                className="w-full"
-                contentClassName="flex items-center justify-between gap-2 sm:gap-3 min-w-max w-full"
-                fadeColor="#fefefe"
-                fadeWidth={24}
-                ariaLabel="Receipt preview toolbar"
-              >
-                <div className="flex items-center gap-2 shrink-0">
-                  {/* Layout Toggle: Single Slip vs 3 per A4 */}
-                  <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-md border border-slate-200 shrink-0">
+            <div className="no-print min-h-[46px] px-3 sm:px-3.5 py-1.5 bg-white/95 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0 min-w-0">
+                {/* Layout Toggle: Single Slip vs 3 per A4 */}
+                <div className="inline-flex items-center h-8 gap-0.5 p-0.5 bg-slate-100 rounded-md border border-slate-200/80 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onPrintLayoutChange('single-top')}
+                    title="Single slip layout"
+                    className={`h-full px-2.5 rounded text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      printLayout === 'single-top'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Single
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPrintLayoutChange('three-up')}
+                    title="3 slips per A4 sheet"
+                    className={`h-full px-2.5 rounded text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      printLayout === 'three-up'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    3-Up
+                  </button>
+                </div>
+
+                {/* Copy Label Toggle (when 3-up) */}
+                {printLayout === 'three-up' && (
+                  <div className="inline-flex items-center h-8 gap-0.5 p-0.5 bg-slate-100 rounded-md border border-slate-200/80 shrink-0">
                     <button
                       type="button"
-                      onClick={() => onPrintLayoutChange('single-top')}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
-                        printLayout === 'single-top'
+                      onClick={() => onCopyLabelModeChange('copy-labels')}
+                      title="Label slips as Original / Duplicate / Office"
+                      className={`h-full px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        copyLabelMode === 'copy-labels'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Single Slip
+                      Labels
                     </button>
                     <button
                       type="button"
-                      onClick={() => onPrintLayoutChange('three-up')}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
-                        printLayout === 'three-up'
+                      onClick={() => onCopyLabelModeChange('identical')}
+                      title="Print 3 identical copies"
+                      className={`h-full px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        copyLabelMode === 'identical'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      3 per A4
+                      Same
                     </button>
                   </div>
+                )}
+              </div>
 
-                  {/* Copy Label Toggle (when 3-up) */}
-                  {printLayout === 'three-up' && (
-                    <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-md border border-slate-200 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onCopyLabelModeChange('copy-labels')}
-                        className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                          copyLabelMode === 'copy-labels'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Orig / Dup / Office
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onCopyLabelModeChange('identical')}
-                        className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                          copyLabelMode === 'identical'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Identical
-                      </button>
-                    </div>
+              <div
+                className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar lg:overflow-visible justify-end"
+                role="toolbar"
+                aria-label="Receipt preview actions"
+              >
+                <div className="hidden xl:inline-flex items-center h-8 gap-0.5 border border-slate-200 bg-slate-50/60 rounded-md px-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setManualZoom(Math.max(0.3, Number((effectiveZoom - 0.1).toFixed(2))))
+                    }
+                    title="Zoom out"
+                    aria-label="Zoom out"
+                    className="h-6 w-6 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-white rounded transition-colors cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="text-[11px] font-mono font-medium tabular-nums text-slate-700 w-9 text-center">
+                    {Math.round(effectiveZoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setManualZoom(Math.min(1.25, Number((effectiveZoom + 0.1).toFixed(2))))
+                    }
+                    title="Zoom in"
+                    aria-label="Zoom in"
+                    className="h-6 w-6 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-white rounded transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  {manualZoom !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setManualZoom(null)}
+                      title="Fit to screen"
+                      aria-label="Fit to screen"
+                      className="h-6 w-6 inline-flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-white rounded border-l border-slate-200 ml-0.5 pl-1 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                  <div className="hidden md:inline-flex items-center gap-1 border border-slate-200 bg-white rounded-md px-1 py-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setManualZoom(Math.max(0.3, Number((effectiveZoom - 0.1).toFixed(2))))
-                      }
-                      title="Zoom out"
-                      className="p-1 text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="text-xs font-mono tabular-nums text-slate-700 w-11 text-center">
-                      {Math.round(effectiveZoom * 100)}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setManualZoom(Math.min(1.25, Number((effectiveZoom + 0.1).toFixed(2))))
-                      }
-                      title="Zoom in"
-                      className="p-1 text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                    {manualZoom !== null && (
-                      <button
-                        type="button"
-                        onClick={() => setManualZoom(null)}
-                        title="Fit to screen"
-                        className="p-1 text-slate-400 hover:text-slate-800 border-l border-slate-200 pl-1.5 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
+                <span
+                  className="hidden xl:block h-4 w-px bg-slate-200 mx-0.5 shrink-0"
+                  aria-hidden="true"
+                />
 
-                  <button
-                    type="button"
-                    onClick={onSaveReceipt}
-                    disabled={isSaving}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">
-                      {isSaving ? 'Saving...' : receiptDraft.id ? 'Update' : 'Save'}
-                    </span>
-                  </button>
+                <button
+                  type="button"
+                  onClick={onSaveReceipt}
+                  disabled={isSaving}
+                  title={receiptDraft.id ? 'Update saved receipt' : 'Save receipt'}
+                  className="lg:hidden h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">
+                    {isSaving ? 'Saving...' : receiptDraft.id ? 'Update' : 'Save'}
+                  </span>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={onShareWhatsApp}
-                    title="Share receipt summary via WhatsApp"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">WhatsApp</span>
-                  </button>
+                <button
+                  type="button"
+                  onClick={onShareWhatsApp}
+                  title="Share receipt summary via WhatsApp"
+                  aria-label="Share receipt summary via WhatsApp"
+                  className="inline-flex items-center justify-center w-8 h-8 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors shrink-0 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={onExportPdf}
-                    disabled={isExportingPdf}
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white rounded-md hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-                    style={{ backgroundColor: firm.accentHex }}
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">
-                      {isExportingPdf ? 'Exporting...' : 'PDF'}
-                    </span>
-                  </button>
+                <button
+                  type="button"
+                  onClick={onPrint}
+                  disabled={isPrinting}
+                  title="Print A4"
+                  className="h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  style={{ color: firm.accentHex }}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{isPrinting ? '...' : 'Print'}</span>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={onPrint}
-                    disabled={isPrinting}
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    style={{ color: firm.accentHex }}
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    {isPrinting ? '...' : 'Print'}
-                  </button>
-                </div>
-              </SwipeCarousel>
+                <button
+                  type="button"
+                  onClick={onExportPdf}
+                  disabled={isExportingPdf}
+                  title="Download PDF"
+                  className="h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold text-white rounded-md hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                  style={{ backgroundColor: firm.accentHex }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isExportingPdf ? '...' : 'PDF'}</span>
+                </button>
+              </div>
             </div>
 
             <div

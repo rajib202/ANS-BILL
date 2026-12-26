@@ -299,7 +299,7 @@ export function buildDefaultProfileForFirm(firmId: FirmWorkspaceId): BusinessPro
     ifsc: SHARED_BASE_DETAILS.ifsc,
     gstin: '',
     terms: [...SHARED_BASE_DETAILS.terms],
-    defaultTitle: 'BILL / CASH MEMO',
+    defaultTitle: 'INVOICE',
     billPrefix: firm.billPrefix,
     nextBillNumber: 101,
     padDigits: 3,

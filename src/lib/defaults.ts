@@ -269,7 +269,7 @@ export function createDefaultBillDraft(
     templateId: profile.templateId || firm.defaultTemplateId,
     billNumber: getNextBillNumberForFy(existingBillNumbers, billDate, prefix),
     billDate,
-    docTitle: profile.defaultGstEnabled ? 'TAX INVOICE' : profile.defaultTitle,
+    docTitle: profile.defaultGstEnabled ? 'TAX INVOICE' : 'INVOICE',
     docType: 'bill',
     validUntil: '',
     quoteStatus: 'draft',

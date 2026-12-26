@@ -166,7 +166,7 @@ function HeaderBrandLockup({
     );
   }
 
-  // Dibrugarh Car Graphix: large DCG monogram covering logo container + stylized DIBRUGARH CAR GRAPHIX wordmark
+  // Dibrugarh Car Graphix: crisp DCG monogram + stylized DIBRUGARH CAR GRAPHIX wordmark (balanced for 152px headers)
   if (firm.id === 'dcg' && isDefaultDcgName(profile.businessName || `${line1} ${line2}`)) {
     return (
       <div className="flex flex-col justify-center min-w-0 flex-1 pr-2">
@@ -175,8 +175,8 @@ function HeaderBrandLockup({
             framedDarkBadge ? 'rounded-lg px-2.5 py-1 bg-white self-start' : ''
           }`}
           style={{
-            width: framedDarkBadge ? '176px' : '188px',
-            height: framedDarkBadge ? '46px' : '48px',
+            width: framedDarkBadge ? '168px' : '170px',
+            height: framedDarkBadge ? '42px' : '40px',
             ...(framedDarkBadge && badgeBorderColor
               ? { border: `1.5px solid ${badgeBorderColor}` }
               : {}),
@@ -189,21 +189,21 @@ function HeaderBrandLockup({
             draggable={false}
           />
         </div>
-        <div className="mt-1.5 w-full max-w-[290px]">
+        <div className="mt-1 w-full max-w-[280px] shrink-0">
           <DcgWordmark
             surface={dcgWordmarkSurface}
-            heightPx={23}
-            maxWidth="290px"
+            heightPx={20}
+            maxWidth="280px"
             align="left"
           />
         </div>
         {profile.tagline && (
           <div
-            className="pl-2 border-l-2 font-semibold mt-1 leading-[1.28] truncate max-w-[310px]"
+            className="pl-2 border-l-2 font-semibold mt-1 leading-[1.25] truncate max-w-[290px]"
             style={{
               borderColor: taglineBorderColor,
               color: taglineColor,
-              fontSize: '8.6px',
+              fontSize: '8.4px',
               letterSpacing: '0.01em',
             }}
           >
@@ -305,14 +305,14 @@ export const ThemedHeader: React.FC<{
               <stop offset="100%" stopColor="#d1fae5" />
             </linearGradient>
           </defs>
-          <path d="M0,0 L794,0 L794,18 C640,26 450,8 250,20 C130,27 55,16 0,22 Z" fill="url(#aqWaveTop)" />
-          <path d="M0,132 C190,121 390,142 595,128 C685,122 745,128 794,125 L794,152 L0,152 Z" fill="url(#aqWaveSoft)" />
-          <path d="M0,142 C210,133 420,149 640,138 C710,134 755,138 794,136 L794,152 L0,152 Z" fill="url(#aqWaveTop)" />
+          <path d="M0,0 L794,0 L794,14 C640,20 450,7 250,15 C130,20 55,12 0,17 Z" fill="url(#aqWaveTop)" />
+          <path d="M0,136 C190,130 390,141 595,133 C685,130 745,134 794,132 L794,152 L0,152 Z" fill="url(#aqWaveSoft)" />
+          <path d="M0,143 C210,138 420,148 640,141 C710,139 755,142 794,141 L794,152 L0,152 Z" fill="url(#aqWaveTop)" />
         </svg>
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '20px 50px 20px 48px' }}
+          style={{ padding: '22px 48px 24px 48px' }}
         >
           <HeaderBrandLockup
             firm={firm}
@@ -357,10 +357,10 @@ export const ThemedHeader: React.FC<{
             </linearGradient>
           </defs>
           {/* Dynamic angled white bay for brand logo */}
-          <polygon points="0,0 434,0 396,152 0,152" fill="#ffffff" />
-          {/* Racing crimson slash divider */}
-          <polygon points="434,0 450,0 412,152 396,152" fill="url(#cmRed)" />
-          <polygon points="458,0 464,0 426,152 420,152" fill="#ef4444" opacity="0.65" />
+          <polygon points="0,0 416,0 388,152 0,152" fill="#ffffff" />
+          {/* Racing crimson slash dividers — clear of both left logo bay and right contact zone */}
+          <polygon points="416,0 429,0 401,152 388,152" fill="url(#cmRed)" />
+          <polygon points="435,0 440,0 412,152 407,152" fill="#ef4444" opacity="0.65" />
           {/* Top & bottom speed trims */}
           <rect x="0" y="0" width="794" height="5" fill="url(#cmRed)" />
           <rect x="0" y="146" width="794" height="6" fill="url(#cmRed)" />
@@ -370,9 +370,9 @@ export const ThemedHeader: React.FC<{
 
         <div
           className="relative h-full flex items-center justify-between"
-          style={{ padding: '14px 44px 14px 44px' }}
+          style={{ padding: '14px 44px 16px 44px' }}
         >
-          <div className="flex items-center min-w-0" style={{ width: '348px' }}>
+          <div className="flex items-center min-w-0 shrink-0" style={{ width: '328px' }}>
             <HeaderBrandLockup
               firm={firm}
               profile={profile}
@@ -385,7 +385,7 @@ export const ThemedHeader: React.FC<{
             />
           </div>
 
-          <div className="shrink-0" style={{ width: '292px' }}>
+          <div className="shrink-0" style={{ width: '286px' }}>
             <ContactBlock
               profile={profile}
               nameColor="#fca5a5"
@@ -414,8 +414,8 @@ export const ThemedHeader: React.FC<{
           }}
         />
         <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 794 152" preserveAspectRatio="none">
-          <polygon points="436,0 794,0 794,152 414,152" fill="#f0fdf4" />
-          <line x1="436" y1="0" x2="414" y2="152" stroke="#86efac" strokeWidth="2" />
+          <polygon points="446,0 794,0 794,152 428,152" fill="#f0fdf4" />
+          <line x1="446" y1="0" x2="428" y2="152" stroke="#86efac" strokeWidth="2" />
           <polygon points="758,0 794,0 794,46" fill="#16a34a" opacity="0.14" />
         </svg>
         <div
@@ -425,20 +425,22 @@ export const ThemedHeader: React.FC<{
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '16px 48px 12px 48px' }}
+          style={{ padding: '16px 48px 14px 48px' }}
         >
-          <HeaderBrandLockup
-            firm={firm}
-            profile={profile}
-            line1={line1}
-            line2={line2}
-            line1Color="#0f172a"
-            line2Color="#15803d"
-            taglineColor="#065f46"
-            taglineBorderColor="rgba(22, 163, 74, 0.6)"
-          />
+          <div className="flex items-center min-w-0 flex-1" style={{ maxWidth: '356px' }}>
+            <HeaderBrandLockup
+              firm={firm}
+              profile={profile}
+              line1={line1}
+              line2={line2}
+              line1Color="#0f172a"
+              line2Color="#15803d"
+              taglineColor="#065f46"
+              taglineBorderColor="rgba(22, 163, 74, 0.6)"
+            />
+          </div>
 
-          <div className="pl-4 shrink-0" style={{ width: '296px' }}>
+          <div className="pl-2 shrink-0" style={{ width: '286px' }}>
             <ContactBlock
               profile={profile}
               nameColor="#14532d"
@@ -468,12 +470,12 @@ export const ThemedHeader: React.FC<{
         <svg
           className="absolute top-0 right-0 h-full pointer-events-none"
           width="240"
-          height="164"
-          viewBox="0 0 240 164"
+          height="152"
+          viewBox="0 0 240 152"
         >
-          <polygon points="135,0 240,0 240,164 195,164" fill="#f1f5ff" />
-          <polygon points="185,0 240,0 240,95" fill="#e0e7ff" opacity="0.55" />
-          <line x1="135" y1="0" x2="195" y2="164" stroke="#c7d2fe" strokeWidth="1.2" />
+          <polygon points="135,0 240,0 240,152 195,152" fill="#f1f5ff" />
+          <polygon points="185,0 240,0 240,88" fill="#e0e7ff" opacity="0.55" />
+          <line x1="135" y1="0" x2="195" y2="152" stroke="#c7d2fe" strokeWidth="1.2" />
         </svg>
 
         <div
@@ -483,7 +485,7 @@ export const ThemedHeader: React.FC<{
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '14px 50px 10px 50px' }}
+          style={{ padding: '16px 48px 14px 48px' }}
         >
           <HeaderBrandLockup
             firm={firm}
@@ -513,7 +515,7 @@ export const ThemedHeader: React.FC<{
   if (templateId === 'emerald-teal') {
     return (
       <div className="relative w-full shrink-0 overflow-hidden bg-white" style={{ height: '152px' }}>
-        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 794 164" preserveAspectRatio="none">
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 794 152" preserveAspectRatio="none">
           <defs>
             <linearGradient id="emTopGrad" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor="#064e3b" />
@@ -525,19 +527,19 @@ export const ThemedHeader: React.FC<{
               <stop offset="100%" stopColor="#065f46" />
             </linearGradient>
           </defs>
-          <polygon points="0,0 794,0 794,28 290,28 258,48 0,48" fill="url(#emTopGrad)" />
-          <polygon points="318,0 794,0 794,20 296,20" fill="url(#emDarkGrad)" />
-          <polygon points="0,48 40,48 0,92" fill="#0d9488" opacity="0.88" />
-          <polygon points="0,92 26,64 26,158 0,158" fill="#064e3b" opacity="0.1" />
-          <polygon points="734,28 794,28 794,126" fill="#0d9488" opacity="0.1" />
-          <polygon points="760,28 794,28 794,90" fill="url(#emDarkGrad)" />
-          <polygon points="0,156 365,156 382,146 794,146 794,164 0,164" fill="url(#emTopGrad)" />
-          <line x1="258" y1="36" x2="670" y2="36" stroke="#0d9488" strokeWidth="1.5" opacity="0.55" />
+          <polygon points="0,0 794,0 794,22 292,22 262,36 0,36" fill="url(#emTopGrad)" />
+          <polygon points="316,0 794,0 794,15 296,15" fill="url(#emDarkGrad)" />
+          <polygon points="0,36 34,36 0,76" fill="#0d9488" opacity="0.88" />
+          <polygon points="0,76 24,50 24,144 0,144" fill="#064e3b" opacity="0.1" />
+          <polygon points="740,22 794,22 794,116" fill="#0d9488" opacity="0.1" />
+          <polygon points="764,22 794,22 794,82" fill="url(#emDarkGrad)" />
+          <polygon points="0,145 365,145 380,138 794,138 794,152 0,152" fill="url(#emTopGrad)" />
+          <line x1="262" y1="29" x2="670" y2="29" stroke="#0d9488" strokeWidth="1.5" opacity="0.55" />
         </svg>
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '30px 48px 16px 48px' }}
+          style={{ padding: '42px 48px 16px 48px' }}
         >
           <HeaderBrandLockup
             firm={firm}
@@ -570,7 +572,7 @@ export const ThemedHeader: React.FC<{
         className="relative w-full shrink-0 overflow-hidden"
         style={{ height: '152px', background: '#18181b' }}
       >
-        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 794 164" preserveAspectRatio="none">
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 794 152" preserveAspectRatio="none">
           <defs>
             <linearGradient id="goldTrim" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor="#a67c37" />
@@ -578,15 +580,15 @@ export const ThemedHeader: React.FC<{
               <stop offset="100%" stopColor="#b0843c" />
             </linearGradient>
           </defs>
-          <polygon points="710,0 794,0 794,164 748,164" fill="#27272a" opacity="0.5" />
+          <polygon points="714,0 794,0 794,152 752,152" fill="#27272a" opacity="0.5" />
           <rect x="0" y="0" width="794" height="5" fill="url(#goldTrim)" />
-          <rect x="0" y="158" width="794" height="6" fill="url(#goldTrim)" />
-          <rect x="0" y="153" width="794" height="1" fill="#e3c07b" opacity="0.4" />
+          <rect x="0" y="146" width="794" height="6" fill="url(#goldTrim)" />
+          <rect x="0" y="141" width="794" height="1" fill="#e3c07b" opacity="0.4" />
         </svg>
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '12px 52px 12px 48px' }}
+          style={{ padding: '14px 50px 18px 48px' }}
         >
           <HeaderBrandLockup
             firm={firm}
@@ -623,7 +625,7 @@ export const ThemedHeader: React.FC<{
   if (templateId === 'original') {
     return (
       <div className="relative w-full shrink-0 overflow-hidden bg-white" style={{ height: '152px' }}>
-        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 794 164" preserveAspectRatio="none">
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 794 152" preserveAspectRatio="none">
           <defs>
             <linearGradient id="origNavyGrad" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor="#0d2a5b" />
@@ -631,17 +633,17 @@ export const ThemedHeader: React.FC<{
               <stop offset="100%" stopColor="#1ea2dc" />
             </linearGradient>
           </defs>
-          <polygon points="0,0 794,0 794,28 290,28 258,46 0,46" fill="url(#origNavyGrad)" />
-          <polygon points="0,46 38,46 0,92" fill="#1ea2dc" opacity="0.88" />
-          <polygon points="738,28 794,28 794,118" fill="#1ea2dc" opacity="0.1" />
-          <polygon points="762,28 794,28 794,86" fill="#0d2a5b" />
-          <polygon points="0,156 365,156 382,146 794,146 794,164 0,164" fill="url(#origNavyGrad)" />
-          <line x1="258" y1="36" x2="670" y2="36" stroke="#1ea2dc" strokeWidth="1.5" opacity="0.55" />
+          <polygon points="0,0 794,0 794,22 292,22 262,36 0,36" fill="url(#origNavyGrad)" />
+          <polygon points="0,36 32,36 0,76" fill="#1ea2dc" opacity="0.88" />
+          <polygon points="742,22 794,22 794,110" fill="#1ea2dc" opacity="0.1" />
+          <polygon points="766,22 794,22 794,78" fill="#0d2a5b" />
+          <polygon points="0,145 365,145 380,138 794,138 794,152 0,152" fill="url(#origNavyGrad)" />
+          <line x1="262" y1="29" x2="670" y2="29" stroke="#1ea2dc" strokeWidth="1.5" opacity="0.55" />
         </svg>
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '30px 48px 16px 48px' }}
+          style={{ padding: '42px 48px 16px 48px' }}
         >
           <HeaderBrandLockup
             firm={firm}
@@ -671,7 +673,7 @@ export const ThemedHeader: React.FC<{
   // crimson-navy
   return (
     <div className="relative w-full shrink-0 overflow-hidden bg-white" style={{ height: '152px' }}>
-      <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 794 164" preserveAspectRatio="none">
+      <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 794 152" preserveAspectRatio="none">
         <defs>
           <linearGradient id="cnNavyGrad" x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stopColor="#0f2347" />
@@ -683,14 +685,14 @@ export const ThemedHeader: React.FC<{
             <stop offset="100%" stopColor="#e11d48" />
           </linearGradient>
         </defs>
-        <polygon points="0,0 520,0 480,30 0,30" fill="url(#cnNavyGrad)" />
-        <polygon points="496,0 794,0 794,30 456,30" fill="url(#cnCrimsonGrad)" />
-        <polygon points="0,30 36,30 0,80" fill="#be123c" />
-        <polygon points="756,30 794,30 794,108 742,30" fill="#0f2347" opacity="0.09" />
-        <polygon points="764,30 794,30 794,86" fill="#0f2347" />
-        <polygon points="0,154 440,154 456,146 794,146 794,164 0,164" fill="#0f2347" />
-        <polygon points="0,154 220,154 205,164 0,164" fill="#be123c" />
-        <polygon points="456,146 794,146 794,152 446,152" fill="#be123c" />
+        <polygon points="0,0 520,0 484,24 0,24" fill="url(#cnNavyGrad)" />
+        <polygon points="498,0 794,0 794,24 462,24" fill="url(#cnCrimsonGrad)" />
+        <polygon points="0,24 32,24 0,68" fill="#be123c" />
+        <polygon points="758,24 794,24 794,102 746,24" fill="#0f2347" opacity="0.09" />
+        <polygon points="766,24 794,24 794,80" fill="#0f2347" />
+        <polygon points="0,144 440,144 456,138 794,138 794,152 0,152" fill="#0f2347" />
+        <polygon points="0,144 220,144 205,152 0,152" fill="#be123c" />
+        <polygon points="456,138 794,138 794,143 446,143" fill="#be123c" />
       </svg>
 
       <div

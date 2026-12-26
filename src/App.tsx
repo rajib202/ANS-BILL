@@ -12,6 +12,7 @@ import {
   Download,
   ExternalLink,
   Grid2x2,
+  Loader2,
   Minus,
   Plus,
   Printer,
@@ -1025,7 +1026,7 @@ function AppContent() {
       templateId: quote.templateId,
       billNumber: getNextBillNumberForFy(existingBillNumbers, today, activeFirm.billPrefix),
       billDate: today,
-      docTitle: quote.gstEnabled ? 'TAX INVOICE' : profile.defaultTitle,
+      docTitle: quote.gstEnabled ? 'TAX INVOICE' : 'INVOICE',
       docType: 'bill',
       validUntil: '',
       quoteStatus: 'draft',
@@ -1873,7 +1874,13 @@ function AppContent() {
   const unscaledPreviewHeight = pageCount * 1123 + Math.max(0, pageCount - 1) * 32;
 
   return (
-    <div className="print-shell min-h-screen flex flex-col bg-[#F4F7FA] overflow-x-clip">
+    <div
+      className={`print-shell min-h-screen flex flex-col bg-[#F4F7FA] overflow-x-clip ${
+        activeTab === 'editor' || activeTab === 'cards' || activeTab === 'receipts'
+          ? 'lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible'
+          : ''
+      }`}
+    >
       {/* Top Navigation Bar — Active firm switcher dropdown & clean tabs */}
       <header className="no-print h-14 bg-white border-b border-slate-200 shrink-0 z-30">
         <div className="max-w-[1380px] mx-auto w-full h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-8">
@@ -2064,9 +2071,9 @@ function AppContent() {
       <main className="flex-1 min-h-0 flex flex-col">
         {activeTab === 'editor' && (
           <div className="flex-1 min-h-0 flex flex-col lg:px-6 lg:py-4 print:p-0">
-            <div className="print-grid flex-1 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-[calc(100vh-88px)] lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden print:max-w-none print:rounded-none print:border-0 print:shadow-none grid grid-cols-1 lg:grid-cols-2">
+            <div className="print-grid flex-1 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-full lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden print:max-w-none print:rounded-none print:border-0 print:shadow-none grid grid-cols-1 lg:grid-cols-2">
               <div
-                className={`no-print lg:h-full max-lg:h-auto overflow-hidden ${
+                className={`no-print min-h-0 lg:h-full max-lg:h-auto overflow-hidden ${
                   mobilePane === 'preview' ? 'hidden lg:block' : 'block'
                 }`}
               >
@@ -2094,36 +2101,37 @@ function AppContent() {
               </div>
 
               <div
-                className={`print-root flex flex-col bg-[#E8EEF5] lg:h-full min-h-[calc(100vh-109px)] lg:overflow-hidden ${
+                className={`print-root flex flex-col bg-[#E8EEF5] min-h-0 lg:h-full max-lg:min-h-[calc(100vh-109px)] lg:overflow-hidden ${
                   mobilePane === 'editor' ? 'hidden lg:flex' : 'flex'
                 }`}
               >
-              <div className="no-print min-h-[44px] px-3 sm:px-4 py-1.5 bg-white/95 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-                <div className="text-xs text-slate-600 tabular-nums whitespace-nowrap shrink-0">
-                  <span className="hidden sm:inline">A4 Portrait · 210 × 297 mm · </span>
-                  <span className="sm:hidden font-medium text-slate-700">A4 · </span>
-                  {pageCount} {pageCount === 1 ? 'page' : 'pages'}
+              <div className="no-print min-h-[46px] px-3 sm:px-3.5 py-1.5 bg-white/95 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                <div className="text-xs text-slate-600 tabular-nums whitespace-nowrap shrink-0 flex items-center">
+                  <span className="font-semibold text-slate-800">A4</span>
+                  <span className="text-slate-300 mx-1.5" aria-hidden="true">·</span>
+                  <span>
+                    {pageCount} {pageCount === 1 ? 'page' : 'pages'}
+                  </span>
                 </div>
 
-                <SwipeCarousel
-                  className="min-w-0"
-                  contentClassName="flex items-center gap-1.5 sm:gap-2 min-w-max justify-end"
-                  fadeColor="#fefefe"
-                  fadeWidth={22}
-                  ariaLabel="Bill preview actions"
+                <div
+                  className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar lg:overflow-visible justify-end"
+                  role="toolbar"
+                  aria-label="Bill preview actions"
                 >
-                  <div className="hidden md:inline-flex items-center gap-1 border border-slate-200 bg-white rounded-md px-1 py-0.5 shrink-0">
+                  <div className="hidden md:inline-flex items-center h-8 gap-0.5 border border-slate-200 bg-slate-50/60 rounded-md px-0.5 shrink-0">
                     <button
                       type="button"
                       onClick={() =>
                         setManualZoom(Math.max(0.3, Number((effectiveZoom - 0.1).toFixed(2))))
                       }
                       title="Zoom out"
-                      className="p-1 text-slate-600 hover:text-slate-900 cursor-pointer"
+                      aria-label="Zoom out"
+                      className="h-6 w-6 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-white rounded transition-colors cursor-pointer"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="text-xs font-mono tabular-nums text-slate-700 w-11 text-center">
+                    <span className="text-[11px] font-mono font-medium tabular-nums text-slate-700 w-9 text-center">
                       {Math.round(effectiveZoom * 100)}%
                     </span>
                     <button
@@ -2132,7 +2140,8 @@ function AppContent() {
                         setManualZoom(Math.min(1.25, Number((effectiveZoom + 0.1).toFixed(2))))
                       }
                       title="Zoom in"
-                      className="p-1 text-slate-600 hover:text-slate-900 cursor-pointer"
+                      aria-label="Zoom in"
+                      className="h-6 w-6 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-white rounded transition-colors cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
@@ -2141,19 +2150,25 @@ function AppContent() {
                         type="button"
                         onClick={() => setManualZoom(null)}
                         title="Fit to screen"
-                        className="p-1 text-slate-400 hover:text-slate-800 border-l border-slate-200 pl-1.5 cursor-pointer"
+                        aria-label="Fit to screen"
+                        className="h-6 w-6 inline-flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-white rounded border-l border-slate-200 ml-0.5 pl-1 transition-colors cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                       </button>
                     )}
                   </div>
 
+                  <span
+                    className="hidden md:block h-4 w-px bg-slate-200 mx-0.5 shrink-0"
+                    aria-hidden="true"
+                  />
+
                   <button
                     type="button"
                     onClick={handleSaveBill}
                     disabled={isSavingBill}
                     title={draft.id ? 'Update saved bill' : 'Save bill to history'}
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="lg:hidden h-8 inline-flex items-center gap-1.5 px-2.5 sm:px-3 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">
@@ -2167,27 +2182,14 @@ function AppContent() {
                     onClick={handleShareWhatsApp}
                     disabled={isSharingWhatsApp}
                     title="Share PDF via WhatsApp"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    aria-label="Share PDF via WhatsApp"
+                    className="inline-flex items-center justify-center w-8 h-8 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
                   >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">
-                      {isSharingWhatsApp ? 'Preparing...' : 'WhatsApp'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleExportPdf}
-                    disabled={isExportingPdf}
-                    title="Download PDF"
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white rounded-md hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-                    style={{ backgroundColor: activeFirm.accentHex }}
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">
-                      {isExportingPdf ? 'Exporting...' : 'Download PDF'}
-                    </span>
-                    <span className="sm:hidden">{isExportingPdf ? '...' : 'PDF'}</span>
+                    {isSharingWhatsApp ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Share2 className="w-3.5 h-3.5" />
+                    )}
                   </button>
 
                   <button
@@ -2195,13 +2197,28 @@ function AppContent() {
                     onClick={handlePrint}
                     disabled={isPrinting}
                     title="Print A4"
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     style={{ color: activeFirm.accentHex }}
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    {isPrinting ? 'Preparing...' : 'Print'}
+                    <span>{isPrinting ? 'Preparing...' : 'Print'}</span>
                   </button>
-                </SwipeCarousel>
+
+                  <button
+                    type="button"
+                    onClick={handleExportPdf}
+                    disabled={isExportingPdf}
+                    title="Download PDF"
+                    className="h-8 inline-flex items-center gap-1.5 px-2.5 xl:px-3 text-xs font-semibold text-white rounded-md hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                    style={{ backgroundColor: activeFirm.accentHex }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden xl:inline">
+                      {isExportingPdf ? 'Exporting...' : 'Download PDF'}
+                    </span>
+                    <span className="xl:hidden">{isExportingPdf ? '...' : 'PDF'}</span>
+                  </button>
+                </div>
               </div>
 
               <div

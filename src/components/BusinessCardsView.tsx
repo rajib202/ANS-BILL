@@ -225,7 +225,7 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#f4f7fa] lg:px-6 lg:py-4">
-      <div className="flex-1 flex flex-col lg:grid lg:grid-cols-2 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-[calc(100vh-88px)] lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden">
+      <div className="flex-1 flex flex-col lg:grid lg:grid-cols-2 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-full lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden">
         {/* Mobile Edit / Preview Switch */}
         <div className="lg:hidden px-3 py-2 bg-white border-b border-slate-200 flex items-center justify-center shrink-0">
           <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
@@ -932,99 +932,106 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
         } flex-1 flex-col min-h-0 lg:h-full bg-[#E8EEF5] overflow-hidden`}
       >
         {/* Preview Action Toolbar */}
-        <div className="px-3 sm:px-5 py-2.5 bg-white border-b border-slate-200 shrink-0">
-          <SwipeCarousel
-            contentClassName="flex items-center justify-between gap-2.5"
-            fadeColor="#ffffff"
-            fadeWidth={20}
-            ariaLabel="Card preview actions"
-          >
-            <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80 shrink-0">
-              {cardSideMode === 'front-only' ? (
+        <div className="min-h-[46px] px-3 sm:px-3.5 py-1.5 bg-white/95 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+          <div className="inline-flex items-center h-8 p-0.5 bg-slate-100 rounded-md border border-slate-200/80 shrink-0">
+            {cardSideMode === 'front-only' ? (
+              <button
+                type="button"
+                onClick={() => setCardLayoutMode('front-back')}
+                className="h-full px-2.5 rounded text-xs font-semibold whitespace-nowrap bg-white text-slate-900 shadow-xs cursor-pointer"
+                title="Switch to Front & Back"
+              >
+                Front Only
+              </button>
+            ) : (
+              (
+                [
+                  { id: 'both', label: 'Both' },
+                  { id: 'front', label: 'Front' },
+                  { id: 'back', label: 'Back' },
+                ] as const
+              ).map((m) => (
                 <button
+                  key={m.id}
                   type="button"
-                  onClick={() => setCardLayoutMode('front-back')}
-                  className="px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap bg-white text-slate-900 shadow-sm cursor-pointer"
-                  title="Switch to Front & Back"
+                  onClick={() => setSideView(m.id)}
+                  className={`h-full px-2.5 rounded text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    sideView === m.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
                 >
-                  Front Only (Switch to Both)
+                  {m.label}
                 </button>
+              ))
+            )}
+          </div>
+
+          <div
+            className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar lg:overflow-visible justify-end"
+            role="toolbar"
+            aria-label="Card preview actions"
+          >
+            <span
+              className="hidden md:block h-4 w-px bg-slate-200 mx-0.5 shrink-0"
+              aria-hidden="true"
+            />
+
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() => void onShareWhatsApp(activeSideForSingleAction)}
+              title={`Share ${activeSideForSingleAction === 'back' ? 'Back' : 'Front'} card via WhatsApp`}
+              aria-label={`Share ${activeSideForSingleAction === 'back' ? 'Back' : 'Front'} card via WhatsApp`}
+              className="inline-flex items-center justify-center w-8 h-8 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
+            >
+              {isExporting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                (
-                  [
-                    { id: 'both', label: 'Front & Back' },
-                    { id: 'front', label: 'Front' },
-                    { id: 'back', label: 'Back' },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSideView(m.id)}
-                    className={`px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                      sideView === m.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={isExporting}
-                onClick={() => void onDownloadPng(activeSideForSingleAction)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                PNG ({activeSideForSingleAction === 'back' ? 'Back' : 'Front'})
-              </button>
-
-              <button
-                type="button"
-                disabled={isExporting}
-                onClick={() =>
-                  void onDownloadSinglePdf(
-                    cardSideMode === 'front-only'
-                      ? 'front'
-                      : sideView === 'both'
-                      ? 'duplex'
-                      : sideView
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                Card PDF
-              </button>
-
-              <button
-                type="button"
-                disabled={isExporting}
-                onClick={() => void onShareWhatsApp(activeSideForSingleAction)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
                 <Share2 className="w-3.5 h-3.5" />
-                WhatsApp
-              </button>
+              )}
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setSheetModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap cursor-pointer"
-                style={{ backgroundColor: firm.accentHex }}
-              >
-                {isExporting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Grid3x3 className="w-3.5 h-3.5" />
-                )}
-                18 × 12&quot; Sheet (25pc)
-              </button>
-            </div>
-          </SwipeCarousel>
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() => void onDownloadPng(activeSideForSingleAction)}
+              title={`Download PNG (${activeSideForSingleAction === 'back' ? 'Back' : 'Front'})`}
+              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>PNG</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() =>
+                void onDownloadSinglePdf(
+                  cardSideMode === 'front-only'
+                    ? 'front'
+                    : sideView === 'both'
+                    ? 'duplex'
+                    : sideView
+                )
+              }
+              title="Download Card PDF"
+              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSheetModalOpen(true)}
+              title='18 × 12" Print Sheet (25 Cards)'
+              className="h-8 inline-flex items-center gap-1.5 px-2.5 xl:px-3 rounded-md text-xs font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+              style={{ backgroundColor: firm.accentHex }}
+            >
+              <Grid3x3 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">25-Up Sheet</span>
+              <span className="xl:hidden">25-Up</span>
+            </button>
+          </div>
         </div>
 
         {/* Live Card Canvas */}

@@ -59,6 +59,7 @@ interface BillEditorPanelProps {
 }
 
 const TITLE_PRESETS = [
+  'INVOICE',
   'BILL / CASH MEMO',
   'TAX INVOICE',
   'QUOTATION',
@@ -239,7 +240,9 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
           ? getNextQuoteNumberForFy(existingBillNumbers, bill.billDate, firm.billPrefix)
           : bill.billNumber;
       const nextTitle =
-        bill.docTitle === 'BILL / CASH MEMO' || bill.docTitle === 'TAX INVOICE'
+        bill.docTitle === 'INVOICE' ||
+        bill.docTitle === 'BILL / CASH MEMO' ||
+        bill.docTitle === 'TAX INVOICE'
           ? 'QUOTATION'
           : bill.docTitle;
       onChange({
@@ -263,7 +266,7 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
         bill.docTitle === 'QUOTATION / ESTIMATE'
           ? bill.gstEnabled
             ? 'TAX INVOICE'
-            : 'BILL / CASH MEMO'
+            : 'INVOICE'
           : bill.docTitle;
       onChange({
         ...bill,
@@ -277,10 +280,10 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
   const handleToggleGst = (checked: boolean) => {
     const nextTitle = isQuote
       ? bill.docTitle
-      : checked && bill.docTitle === 'BILL / CASH MEMO'
+      : checked && (bill.docTitle === 'INVOICE' || bill.docTitle === 'BILL / CASH MEMO')
       ? 'TAX INVOICE'
       : !checked && bill.docTitle === 'TAX INVOICE'
-      ? 'BILL / CASH MEMO'
+      ? 'INVOICE'
       : bill.docTitle;
     onChange({
       ...bill,
@@ -291,7 +294,7 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200">
+    <div className="flex flex-col h-full min-h-0 bg-white border-r border-slate-200">
       {/* Compact Editor Action Bar */}
       <div className="px-3 sm:px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 bg-white">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">

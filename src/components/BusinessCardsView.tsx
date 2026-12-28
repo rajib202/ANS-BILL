@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Copy,
   CreditCard,
   Download,
@@ -8,11 +12,13 @@ import {
   ImagePlus,
   Loader2,
   Mail,
+  Move,
   Plus,
   RotateCcw,
   Save,
   Share2,
   Trash2,
+  Type,
   Upload,
 } from 'lucide-react';
 import {
@@ -20,9 +26,12 @@ import {
   BusinessProfile,
   CardCutGuideMode,
   CardLayoutMode,
+  CardLineSizeKey,
   CardPrintOrientation,
   CardSheetSideMode,
   CardSideView,
+  CardStyleConfig,
+  CardTextColorKey,
   SavedBusinessCard,
   SavedCustomer,
 } from '../types/billing';
@@ -31,6 +40,17 @@ import { joinAddressLines, splitAddressLines } from '../lib/addressLines';
 import {
   BUSINESS_CARD_TEMPLATES,
   CARD_ACCENT_PRESETS,
+  CARD_FONT_OPTIONS,
+  CARD_LINE_SIZE_MAX,
+  CARD_LINE_SIZE_MIN,
+  CARD_LINE_SIZE_STEP,
+  CARD_TEXT_COLOR_PRESETS,
+  DEFAULT_CARD_STYLE_CONFIG,
+  clampHalfPx,
+  getCardLineAutoDefaults,
+  isDefaultCardStyle,
+  normalizeCardStyleConfig,
+  normalizeHexColor,
 } from '../lib/businessCardDefaults';
 import { compressCardPhotoImage } from '../lib/imageUtils';
 import {
@@ -40,6 +60,7 @@ import {
   SHEET_CARD_RENDER_WIDTH,
 } from '../lib/cardExport';
 import { getServiceIcon } from '../lib/serviceIcons';
+import { isDefaultDcgName } from './BrandWordmark';
 import { BusinessCardFace } from './BusinessCardFace';
 import { CardSheet25Modal } from './CardSheet25Modal';
 import { EnvelopeStudioView } from './EnvelopeStudioView';
@@ -81,7 +102,413 @@ interface BusinessCardsViewProps {
   onShowWhatsAppBanner?: (banner: { billNumber: string; url: string; filename: string }) => void;
 }
 
-type CardEditorPane = 'design' | 'details' | 'services' | 'saved';
+type CardEditorPane = 'design' | 'layout' | 'details' | 'services' | 'saved';
+
+const CARD_LINE_SIZE_GROUPS: Array<{
+  title: string;
+  items: Array<{ key: CardLineSizeKey; label: string }>;
+}> = [
+  {
+    title: 'Brand & Header',
+    items: [
+      { key: 'businessNamePx', label: 'Business Name' },
+      { key: 'taglinePx', label: 'Tagline' },
+      { key: 'proprietorPx', label: 'Proprietor Name' },
+      { key: 'rolePx', label: 'Role / Designation' },
+    ],
+  },
+  {
+    title: 'Contact Details',
+    items: [
+      { key: 'phonePx', label: 'Phone / Alt Phone' },
+      { key: 'emailPx', label: 'Email Address' },
+      { key: 'websitePx', label: 'Website' },
+      { key: 'addressPx', label: 'Address' },
+      { key: 'gstinPx', label: 'GSTIN' },
+    ],
+  },
+  {
+    title: 'Back Side & Services',
+    items: [
+      { key: 'backHeadingPx', label: 'Back Heading' },
+      { key: 'servicesPx', label: 'Services List' },
+    ],
+  },
+];
+
+interface CardLineSizeRowProps {
+  label: string;
+  customPx?: number;
+  autoPx: number;
+  accentHex: string;
+  onChangePx: (px: number) => void;
+  onResetAuto: () => void;
+}
+
+const formatPxVal = (n: number) => (Number.isInteger(n) ? `${n}` : n.toFixed(1));
+
+const CardLineSizeRow: React.FC<CardLineSizeRowProps> = ({
+  label,
+  customPx,
+  autoPx,
+  accentHex,
+  onChangePx,
+  onResetAuto,
+}) => {
+  const isCustom = customPx !== undefined;
+  const effectivePx = customPx ?? autoPx;
+  const [focused, setFocused] = useState(false);
+  const [draftText, setDraftText] = useState(formatPxVal(effectivePx));
+
+  useEffect(() => {
+    if (!focused) {
+      setDraftText(formatPxVal(effectivePx));
+    }
+  }, [effectivePx, focused]);
+
+  const commitText = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      onResetAuto();
+      setDraftText(formatPxVal(autoPx));
+      return;
+    }
+    const snapped = clampHalfPx(trimmed);
+    if (snapped !== undefined) {
+      onChangePx(snapped);
+      setDraftText(formatPxVal(snapped));
+    } else {
+      setDraftText(formatPxVal(effectivePx));
+    }
+  };
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-1.5 min-w-0">
+          <span className="text-[11.5px] font-medium text-slate-800 truncate">{label}</span>
+          {!isCustom && (
+            <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+              Auto · {formatPxVal(autoPx)} px
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="relative flex items-center">
+            <input
+              type="number"
+              min={CARD_LINE_SIZE_MIN}
+              max={CARD_LINE_SIZE_MAX}
+              step={CARD_LINE_SIZE_STEP}
+              value={draftText}
+              aria-label={`${label} font size in px`}
+              onFocus={(e) => {
+                setFocused(true);
+                e.currentTarget.select();
+              }}
+              onChange={(e) => {
+                const next = e.target.value;
+                setDraftText(next);
+                if (next === '' || next.endsWith('.')) return;
+                const parsed = Number(next);
+                if (Number.isFinite(parsed) && parsed >= CARD_LINE_SIZE_MIN && parsed <= CARD_LINE_SIZE_MAX) {
+                  onChangePx(Math.round(parsed * 2) / 2);
+                }
+              }}
+              onBlur={(e) => {
+                setFocused(false);
+                commitText(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  setDraftText(formatPxVal(effectivePx));
+                  setFocused(false);
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-[62px] pr-5 pl-1.5 py-0.5 text-[11px] font-mono tabular-nums text-right text-slate-900 bg-white border border-slate-200 rounded focus:outline-none focus:ring-1 focus:border-slate-400"
+              style={isCustom ? { borderColor: accentHex } : undefined}
+            />
+            <span className="pointer-events-none absolute right-1.5 text-[10px] font-mono text-slate-400">
+              px
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={!isCustom}
+            onClick={onResetAuto}
+            className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded transition-colors whitespace-nowrap shrink-0 ${
+              isCustom
+                ? 'text-slate-700 hover:text-slate-950 hover:bg-slate-100 cursor-pointer'
+                : 'text-slate-300 cursor-default'
+            }`}
+          >
+            Auto
+          </button>
+        </div>
+      </div>
+      <input
+        type="range"
+        min={CARD_LINE_SIZE_MIN}
+        max={CARD_LINE_SIZE_MAX}
+        step={CARD_LINE_SIZE_STEP}
+        value={effectivePx}
+        aria-label={`${label} font size slider`}
+        onChange={(e) => {
+          const snapped = clampHalfPx(e.target.value);
+          if (snapped !== undefined) onChangePx(snapped);
+        }}
+        className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer"
+        style={{ accentColor: accentHex }}
+      />
+    </div>
+  );
+};
+
+const CARD_TEXT_COLOR_SECTIONS: Array<{
+  key: CardTextColorKey;
+  label: string;
+  scope: string;
+}> = [
+  { key: 'brandColor', label: 'Brand', scope: 'Business Name · Tagline' },
+  { key: 'peopleColor', label: 'People', scope: 'Proprietor · Role' },
+  { key: 'contactColor', label: 'Contact', scope: 'Phone · Email · Web · Address · GSTIN' },
+  { key: 'backColor', label: 'Back', scope: 'Back Heading · Services List' },
+];
+
+interface CardTextColorRowProps {
+  label: string;
+  scope: string;
+  note?: string;
+  customHex?: string;
+  fallbackPickerHex: string;
+  accentHex: string;
+  onChangeHex: (hex: string) => void;
+  onResetAuto: () => void;
+}
+
+const CardTextColorRow: React.FC<CardTextColorRowProps> = ({
+  label,
+  scope,
+  note,
+  customHex,
+  fallbackPickerHex,
+  accentHex,
+  onChangeHex,
+  onResetAuto,
+}) => {
+  const isCustom = Boolean(customHex);
+  const pickerValue = customHex || fallbackPickerHex;
+  const [focused, setFocused] = useState(false);
+  const [draftHex, setDraftHex] = useState(customHex || '');
+
+  useEffect(() => {
+    if (!focused) {
+      setDraftHex(customHex || '');
+    }
+  }, [customHex, focused]);
+
+  const commitHex = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      onResetAuto();
+      setDraftHex('');
+      return;
+    }
+    const normalized = normalizeHexColor(trimmed);
+    if (normalized) {
+      onChangeHex(normalized);
+      setDraftHex(normalized);
+    } else {
+      setDraftHex(customHex || '');
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[11.5px] font-medium text-slate-800">{label}</span>
+            <span className="text-[10px] text-slate-400">
+              {isCustom ? 'Custom' : 'Auto'}
+            </span>
+          </div>
+          <div className="text-[10px] text-slate-500 leading-snug">{scope}</div>
+          {note && <div className="text-[10px] text-amber-700 mt-0.5 leading-snug">{note}</div>}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <label
+            className="relative w-6 h-6 rounded border border-slate-300 overflow-hidden cursor-pointer shrink-0 shadow-2xs"
+            title={`Pick ${label} text color`}
+            style={{
+              background: isCustom
+                ? customHex
+                : 'conic-gradient(#e2e8f0 0 25%, #ffffff 0 50%, #e2e8f0 0 75%, #ffffff 0)',
+              backgroundSize: isCustom ? undefined : '8px 8px',
+            }}
+          >
+            <input
+              type="color"
+              value={pickerValue}
+              aria-label={`${label} font color picker`}
+              onChange={(e) => {
+                const normalized = normalizeHexColor(e.target.value);
+                if (normalized) onChangeHex(normalized);
+              }}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            />
+          </label>
+          <input
+            type="text"
+            value={draftHex}
+            placeholder="Auto"
+            maxLength={7}
+            spellCheck={false}
+            aria-label={`${label} hex color code`}
+            onFocus={(e) => {
+              setFocused(true);
+              e.currentTarget.select();
+            }}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDraftHex(next);
+              const raw = next.trim();
+              if (/^#?[0-9a-fA-F]{6}$/.test(raw)) {
+                const normalized = normalizeHexColor(raw);
+                if (normalized) onChangeHex(normalized);
+              }
+            }}
+            onBlur={(e) => {
+              setFocused(false);
+              commitHex(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                setDraftHex(customHex || '');
+                setFocused(false);
+                e.currentTarget.blur();
+              }
+            }}
+            className="w-[70px] px-1.5 py-0.5 text-[11px] font-mono tabular-nums uppercase text-slate-900 placeholder:text-slate-400 placeholder:normal-case bg-white border border-slate-200 rounded focus:outline-none focus:ring-1 focus:border-slate-400"
+            style={isCustom ? { borderColor: accentHex } : undefined}
+          />
+          <button
+            type="button"
+            disabled={!isCustom}
+            onClick={onResetAuto}
+            className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded transition-colors whitespace-nowrap shrink-0 ${
+              isCustom
+                ? 'text-slate-700 hover:text-slate-950 hover:bg-slate-100 cursor-pointer'
+                : 'text-slate-300 cursor-default'
+            }`}
+          >
+            Auto
+          </button>
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 flex-wrap">
+        {CARD_TEXT_COLOR_PRESETS.map((swatch) => {
+          const active = customHex?.toUpperCase() === swatch.hex.toUpperCase();
+          return (
+            <button
+              key={swatch.hex}
+              type="button"
+              title={`${label}: ${swatch.label} (${swatch.hex})`}
+              aria-label={`Set ${label} color to ${swatch.label}`}
+              onClick={() => onChangeHex(swatch.hex)}
+              className={`w-5 h-5 rounded-full border transition-transform cursor-pointer hover:scale-110 ${
+                active ? 'ring-2 ring-offset-1 border-transparent scale-105' : 'border-slate-300'
+              }`}
+              style={{
+                backgroundColor: swatch.hex,
+                ...(active ? { ['--tw-ring-color' as string]: accentHex } : {}),
+              }}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+interface TemplateThumbCardProps {
+  name: string;
+  subtitle: string;
+  active: boolean;
+  ringColor: string;
+  card: BusinessCardDraft;
+  firm: FirmConfig;
+  onSelect: () => void;
+}
+
+const TemplateThumbCard: React.FC<TemplateThumbCardProps> = ({
+  name,
+  subtitle,
+  active,
+  ringColor,
+  card,
+  firm,
+  onSelect,
+}) => {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(0.32);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const recalc = () => {
+      if (el.clientWidth > 0) {
+        setScale(el.clientWidth / CARD_RENDER_WIDTH);
+      }
+    };
+    recalc();
+    const ro = new ResizeObserver(recalc);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`text-left rounded-lg border overflow-hidden transition-all cursor-pointer flex flex-col bg-white ${
+        active
+          ? 'ring-2 ring-offset-1 border-transparent shadow-sm'
+          : 'border-slate-200 hover:border-slate-300'
+      }`}
+      style={active ? { ['--tw-ring-color' as string]: ringColor } : undefined}
+    >
+      <div
+        ref={wrapRef}
+        className="relative w-full aspect-[504/288] overflow-hidden bg-slate-100 pointer-events-none shrink-0"
+      >
+        <div
+          className="absolute left-0 top-0 origin-top-left"
+          style={{
+            width: `${CARD_RENDER_WIDTH}px`,
+            height: `${CARD_RENDER_HEIGHT}px`,
+            transform: `scale(${scale})`,
+          }}
+        >
+          <BusinessCardFace card={card} firm={firm} side="front" />
+        </div>
+      </div>
+      <div className="px-2 py-1.5 bg-white flex-1 min-w-0">
+        <div className="text-[11px] font-semibold text-slate-900 leading-tight break-words">
+          {name}
+        </div>
+        <div className="text-[9.5px] text-slate-500 leading-snug mt-0.5 break-words">
+          {subtitle}
+        </div>
+      </div>
+    </button>
+  );
+};
 
 export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
   firm,
@@ -142,6 +569,7 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [previewScale, setPreviewScale] = useState(1);
+  const [dragMode, setDragMode] = useState(false);
 
   const previewAreaRef = useRef<HTMLDivElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -168,6 +596,79 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
   ) => {
     onChangeDraft({ ...draft, [key]: value });
   };
+
+  const styleCfg = normalizeCardStyleConfig(draft.styleConfig);
+  const autoLineSizes = getCardLineAutoDefaults(draft.templateId, styleCfg);
+  const customLineCount = styleCfg.lineSizesPx ? Object.keys(styleCfg.lineSizesPx).length : 0;
+  const hasLegacyScaleOverrides =
+    styleCfg.titleScale !== 1 ||
+    styleCfg.nameScale !== 1 ||
+    styleCfg.contactScale !== 1 ||
+    styleCfg.servicesScale !== 1;
+  const updateStyle = (patch: Partial<CardStyleConfig>) => {
+    onChangeDraft({
+      ...draft,
+      styleConfig: normalizeCardStyleConfig({ ...styleCfg, ...patch }),
+    });
+  };
+  const updateLineSize = (key: CardLineSizeKey, px: number | undefined) => {
+    const nextLineSizes = { ...(styleCfg.lineSizesPx || {}) };
+    if (px === undefined) {
+      delete nextLineSizes[key];
+    } else {
+      const snapped = clampHalfPx(px);
+      if (snapped !== undefined) {
+        nextLineSizes[key] = snapped;
+      }
+    }
+    updateStyle({
+      lineSizesPx: Object.keys(nextLineSizes).length > 0 ? nextLineSizes : undefined,
+    });
+  };
+  const resetAllLineSizes = () => {
+    updateStyle({
+      titleScale: 1,
+      nameScale: 1,
+      contactScale: 1,
+      servicesScale: 1,
+      lineSizesPx: undefined,
+    });
+  };
+  const customColorCount = styleCfg.textColors ? Object.keys(styleCfg.textColors).length : 0;
+  const hasColorOverrides = customColorCount > 0 || styleCfg.matchIconsToText === true;
+  const activeTemplateOption = BUSINESS_CARD_TEMPLATES.find((t) => t.id === draft.templateId);
+  const isDcgArtworkActive =
+    firm.id === 'dcg' && isDefaultDcgName(draft.businessName || firm.upperName);
+  const fallbackPickerHex = activeTemplateOption?.usesDarkFront ? '#FFFFFF' : '#0F172A';
+  const updateTextColor = (key: CardTextColorKey, hex: string | undefined) => {
+    const nextColors = { ...(styleCfg.textColors || {}) };
+    if (!hex) {
+      delete nextColors[key];
+    } else {
+      const normalized = normalizeHexColor(hex);
+      if (normalized) nextColors[key] = normalized;
+    }
+    updateStyle({
+      textColors: Object.keys(nextColors).length > 0 ? nextColors : undefined,
+    });
+  };
+  const resetAllTextColors = () => {
+    updateStyle({
+      textColors: undefined,
+      matchIconsToText: undefined,
+    });
+  };
+  const resetStyle = () => {
+    onChangeDraft({
+      ...draft,
+      styleConfig: { ...DEFAULT_CARD_STYLE_CONFIG },
+    });
+  };
+  const classicTemplates = BUSINESS_CARD_TEMPLATES.filter(
+    (t) => t.category !== 'gradient' && t.category !== 'luxury'
+  );
+  const gradientTemplates = BUSINESS_CARD_TEMPLATES.filter((t) => t.category === 'gradient');
+  const luxuryTemplates = BUSINESS_CARD_TEMPLATES.filter((t) => t.category === 'luxury');
 
   const handlePhotoUpload = async (file: File | undefined) => {
     if (!file) return;
@@ -328,6 +829,7 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
             {(
               [
                 { id: 'design', label: 'Design' },
+                { id: 'layout', label: 'Font & Layout' },
                 { id: 'details', label: 'Details' },
                 { id: 'services', label: 'Services' },
                 { id: 'saved', label: `Saved (${savedCards.length})` },
@@ -391,7 +893,9 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
 
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-slate-800">Card Style (6 Templates)</span>
+                  <span className="text-xs font-semibold text-slate-800">
+                    Card Style ({BUSINESS_CARD_TEMPLATES.length} Templates)
+                  </span>
                   <button
                     type="button"
                     onClick={onNewCard}
@@ -400,50 +904,35 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
                     <Plus className="w-3 h-3" /> New Card
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {BUSINESS_CARD_TEMPLATES.map((tpl) => {
-                    const active = draft.templateId === tpl.id;
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() => updateField('templateId', tpl.id)}
-                        className={`text-left rounded-lg border overflow-hidden transition-all cursor-pointer ${
-                          active
-                            ? 'ring-2 ring-offset-1 border-transparent shadow-sm'
-                            : 'border-slate-200 hover:border-slate-300'
-                        }`}
-                        style={
-                          active
-                            ? { ['--tw-ring-color' as string]: draft.accentColor || firm.accentHex }
-                            : undefined
-                        }
-                      >
-                        <div className="relative h-[58px] overflow-hidden bg-slate-100 pointer-events-none">
-                          <div
-                            className="absolute left-0 top-0 origin-top-left"
-                            style={{
-                              width: `${CARD_RENDER_WIDTH}px`,
-                              height: `${CARD_RENDER_HEIGHT}px`,
-                              transform: 'scale(0.32)',
-                            }}
-                          >
-                            <BusinessCardFace
-                              card={{ ...draft, templateId: tpl.id }}
-                              firm={firm}
-                              side="front"
-                            />
-                          </div>
-                        </div>
-                        <div className="px-2 py-1.5 bg-white">
-                          <div className="text-[11px] font-semibold text-slate-900 truncate">
-                            {tpl.name}
-                          </div>
-                          <div className="text-[10px] text-slate-500 truncate">{tpl.subtitle}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
+
+                <div className="space-y-4">
+                  {(
+                    [
+                      { title: `Classic & Executive (${classicTemplates.length})`, items: classicTemplates },
+                      { title: `Stylish Gradients (${gradientTemplates.length})`, items: gradientTemplates },
+                      { title: `Luxury & Modern (${luxuryTemplates.length})`, items: luxuryTemplates },
+                    ] as const
+                  ).map((group) => (
+                    <div key={group.title}>
+                      <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-500 mb-1.5">
+                        {group.title}
+                      </div>
+                      <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
+                        {group.items.map((tpl) => (
+                          <TemplateThumbCard
+                            key={tpl.id}
+                            name={tpl.name}
+                            subtitle={tpl.subtitle}
+                            active={draft.templateId === tpl.id}
+                            ringColor={draft.accentColor || firm.accentHex}
+                            card={{ ...draft, templateId: tpl.id }}
+                            firm={firm}
+                            onSelect={() => updateField('templateId', tpl.id)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -599,6 +1088,455 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
                 </div>
               </div>
             </>
+          )}
+
+          {pane === 'layout' && (
+            <div className="space-y-5">
+              {/* Top reset row */}
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800">Typography &amp; Positioning</div>
+                  <div className="text-[11px] text-slate-500">
+                    Customize fonts, sizes, QR size, and X/Y placement
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDefaultCardStyle(styleCfg)}
+                  onClick={resetStyle}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" /> Reset All
+                </button>
+              </div>
+
+              {/* Font Family Selector */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Type className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Font Family</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {CARD_FONT_OPTIONS.map((font) => {
+                    const active = styleCfg.fontFamily === font.id;
+                    return (
+                      <button
+                        key={font.id}
+                        type="button"
+                        onClick={() => updateStyle({ fontFamily: font.id })}
+                        className={`text-left px-2.5 py-2 rounded-lg border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-slate-50 border-transparent ring-2 shadow-xs'
+                            : 'bg-white border-slate-200 hover:border-slate-300'
+                        }`}
+                        style={
+                          active
+                            ? { ['--tw-ring-color' as string]: draft.accentColor || firm.accentHex }
+                            : undefined
+                        }
+                      >
+                        <div
+                          className="text-[12.5px] font-bold text-slate-900 truncate leading-tight"
+                          style={{ fontFamily: font.cssFamily }}
+                        >
+                          {font.label}
+                        </div>
+                        <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                          {font.category}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Per-line Text Sizes (px) */}
+              <div className="space-y-3.5 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xs font-semibold text-slate-800">Text Sizes (px)</span>
+                    <span className="text-[10.5px] text-slate-400 tabular-nums">
+                      5–44 px · 0.5 step
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={customLineCount === 0 && !hasLegacyScaleOverrides}
+                    onClick={resetAllLineSizes}
+                    className={`text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      customLineCount > 0 || hasLegacyScaleOverrides
+                        ? 'text-slate-600 hover:text-slate-950 cursor-pointer'
+                        : 'text-slate-300 cursor-default'
+                    }`}
+                  >
+                    Reset all to Auto
+                  </button>
+                </div>
+
+                <div className="divide-y divide-slate-100">
+                  {CARD_LINE_SIZE_GROUPS.map((group) => (
+                    <div key={group.title} className="py-2.5 first:pt-0 last:pb-0 space-y-2.5">
+                      <div className="text-[10.5px] font-semibold text-slate-500 tracking-wide">
+                        {group.title}
+                      </div>
+                      <div className="space-y-2.5">
+                        {group.items.map((item) => (
+                          <CardLineSizeRow
+                            key={item.key}
+                            label={item.label}
+                            customPx={styleCfg.lineSizesPx?.[item.key]}
+                            autoPx={autoLineSizes[item.key]}
+                            accentHex={draft.accentColor || firm.accentHex}
+                            onChangePx={(px) => updateLineSize(item.key, px)}
+                            onResetAuto={() => updateLineSize(item.key, undefined)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Section Font Colors */}
+              <div className="space-y-3 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">Font Colors</span>
+                  <button
+                    type="button"
+                    disabled={!hasColorOverrides}
+                    onClick={resetAllTextColors}
+                    className={`text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      hasColorOverrides
+                        ? 'text-slate-600 hover:text-slate-950 cursor-pointer'
+                        : 'text-slate-300 cursor-default'
+                    }`}
+                  >
+                    Reset all to Auto
+                  </button>
+                </div>
+
+                <div className="divide-y divide-slate-100">
+                  {CARD_TEXT_COLOR_SECTIONS.map((sec) => (
+                    <div key={sec.key} className="py-2.5 first:pt-0 last:pb-0">
+                      <CardTextColorRow
+                        label={sec.label}
+                        scope={sec.scope}
+                        note={
+                          sec.key === 'brandColor' && isDcgArtworkActive
+                            ? 'Logo artwork keeps original colors; Tagline uses this color.'
+                            : undefined
+                        }
+                        customHex={styleCfg.textColors?.[sec.key]}
+                        fallbackPickerHex={
+                          sec.key === 'backColor' ? '#FFFFFF' : fallbackPickerHex
+                        }
+                        accentHex={draft.accentColor || firm.accentHex}
+                        onChangeHex={(hex) => updateTextColor(sec.key, hex)}
+                        onResetAuto={() => updateTextColor(sec.key, undefined)}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <label className="flex items-start justify-between gap-3 pt-2.5 border-t border-slate-100 cursor-pointer">
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] font-medium text-slate-800">
+                      Match icons to text color
+                    </div>
+                    <div className="text-[10px] text-slate-500 leading-snug">
+                      Off keeps template accent icons. On matches Contact &amp; Back icons to your custom colors.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={styleCfg.matchIconsToText === true}
+                    onClick={() =>
+                      updateStyle({
+                        matchIconsToText: styleCfg.matchIconsToText ? undefined : true,
+                      })
+                    }
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer mt-0.5 ${
+                      styleCfg.matchIconsToText ? '' : 'bg-slate-200'
+                    }`}
+                    style={
+                      styleCfg.matchIconsToText
+                        ? { backgroundColor: draft.accentColor || firm.accentHex }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                        styleCfg.matchIconsToText ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                      }`}
+                    />
+                  </button>
+                </label>
+              </div>
+
+              {/* Position Adjusters */}
+              <div className="space-y-3 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">Position Adjuster</span>
+                  <button
+                    type="button"
+                    onClick={() => setDragMode((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      dragMode
+                        ? 'text-white border-transparent'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                    style={
+                      dragMode
+                        ? { backgroundColor: draft.accentColor || firm.accentHex }
+                        : undefined
+                    }
+                  >
+                    <Move className="w-3 h-3" />
+                    {dragMode ? 'Drag Active' : 'Drag on Card'}
+                  </button>
+                </div>
+                {dragMode && (
+                  <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 leading-snug">
+                    Drag the highlighted brand header, contact block, or QR code directly on the front card preview.
+                  </p>
+                )}
+
+                {(
+                  [
+                    {
+                      title: 'Brand Header Position',
+                      xKey: 'headerX' as const,
+                      yKey: 'headerY' as const,
+                      xMin: -120,
+                      xMax: 120,
+                      yMin: -80,
+                      yMax: 80,
+                    },
+                    {
+                      title: 'Name & Contact Position',
+                      xKey: 'bodyX' as const,
+                      yKey: 'bodyY' as const,
+                      xMin: -120,
+                      xMax: 120,
+                      yMin: -80,
+                      yMax: 80,
+                    },
+                  ] as const
+                ).map((grp) => {
+                  const xVal = styleCfg[grp.xKey];
+                  const yVal = styleCfg[grp.yKey];
+                  const clamp = (v: number, mn: number, mx: number) => Math.min(mx, Math.max(mn, v));
+                  return (
+                    <div
+                      key={grp.title}
+                      className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-800">
+                          {grp.title}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-mono text-slate-500 tabular-nums">
+                            X:{xVal} Y:{yVal}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateStyle({ [grp.xKey]: 0, [grp.yKey]: 0 })}
+                            className="text-[10.5px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                          >
+                            Center
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10.5px] text-slate-600">
+                            <span>X (Left/Right)</span>
+                            <span className="font-mono tabular-nums">{xVal}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={grp.xMin}
+                            max={grp.xMax}
+                            step={1}
+                            value={xVal}
+                            onChange={(e) => updateStyle({ [grp.xKey]: Number(e.target.value) })}
+                            className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10.5px] text-slate-600">
+                            <span>Y (Up/Down)</span>
+                            <span className="font-mono tabular-nums">{yVal}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={grp.yMin}
+                            max={grp.yMax}
+                            step={1}
+                            value={yVal}
+                            onChange={(e) => updateStyle({ [grp.yKey]: Number(e.target.value) })}
+                            className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-center gap-1 pt-0.5">
+                        <button
+                          type="button"
+                          title="Move left 2px"
+                          onClick={() => updateStyle({ [grp.xKey]: clamp(xVal - 2, grp.xMin, grp.xMax) })}
+                          className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Move up 2px"
+                          onClick={() => updateStyle({ [grp.yKey]: clamp(yVal - 2, grp.yMin, grp.yMax) })}
+                          className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Move down 2px"
+                          onClick={() => updateStyle({ [grp.yKey]: clamp(yVal + 2, grp.yMin, grp.yMax) })}
+                          className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Move right 2px"
+                          onClick={() => updateStyle({ [grp.xKey]: clamp(xVal + 2, grp.xMin, grp.xMax) })}
+                          className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* QR Code Size & Position */}
+              <div className="space-y-3 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-800">QR Code Size &amp; Position</span>
+                  <button
+                    type="button"
+                    onClick={() => updateStyle({ qrSizeScale: 1, qrX: 0, qrY: 0 })}
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                  >
+                    Reset QR
+                  </button>
+                </div>
+
+                {!draft.showQr ? (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/70">
+                    <span className="text-[11px] text-slate-600">QR code is currently hidden.</span>
+                    <button
+                      type="button"
+                      onClick={() => updateField('showQr', true)}
+                      className="text-[11px] font-semibold text-slate-900 underline cursor-pointer shrink-0"
+                    >
+                      Enable QR
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-2.5">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-medium text-slate-700">QR Code Size</span>
+                        <span className="font-mono text-slate-600 tabular-nums">
+                          {Math.round(styleCfg.qrSizeScale * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.55}
+                        max={1.6}
+                        step={0.05}
+                        value={styleCfg.qrSizeScale}
+                        onChange={(e) => updateStyle({ qrSizeScale: Number(e.target.value) })}
+                        className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10.5px] text-slate-600">
+                          <span>X (Left/Right)</span>
+                          <span className="font-mono tabular-nums">{styleCfg.qrX}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-140}
+                          max={140}
+                          step={1}
+                          value={styleCfg.qrX}
+                          onChange={(e) => updateStyle({ qrX: Number(e.target.value) })}
+                          className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10.5px] text-slate-600">
+                          <span>Y (Up/Down)</span>
+                          <span className="font-mono tabular-nums">{styleCfg.qrY}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          step={1}
+                          value={styleCfg.qrY}
+                          onChange={(e) => updateStyle({ qrY: Number(e.target.value) })}
+                          className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-center gap-1 pt-0.5">
+                      <button
+                        type="button"
+                        title="Move QR left 2px"
+                        onClick={() => updateStyle({ qrX: Math.max(-140, styleCfg.qrX - 2) })}
+                        className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Move QR up 2px"
+                        onClick={() => updateStyle({ qrY: Math.max(-100, styleCfg.qrY - 2) })}
+                        className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Move QR down 2px"
+                        onClick={() => updateStyle({ qrY: Math.min(100, styleCfg.qrY + 2) })}
+                        className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Move QR right 2px"
+                        onClick={() => updateStyle({ qrX: Math.min(140, styleCfg.qrX + 2) })}
+                        className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
           {pane === 'details' && (
@@ -1031,6 +1969,22 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
             role="toolbar"
             aria-label="Card preview actions"
           >
+            <button
+              type="button"
+              onClick={() => setDragMode((v) => !v)}
+              title={dragMode ? 'Finish dragging elements on card' : 'Drag texts and QR directly on preview'}
+              aria-pressed={dragMode}
+              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                dragMode
+                  ? 'border-transparent text-white shadow-xs'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+              style={dragMode ? { backgroundColor: draft.accentColor || firm.accentHex } : undefined}
+            >
+              <Move className="w-3.5 h-3.5" />
+              <span>{dragMode ? 'Dragging' : 'Drag'}</span>
+            </button>
+
             <span
               className="hidden md:block h-4 w-px bg-slate-200 mx-0.5 shrink-0"
               aria-hidden="true"
@@ -1122,7 +2076,14 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
                     transform: `scale(${previewScale})`,
                   }}
                 >
-                  <BusinessCardFace card={draft} firm={firm} side="front" />
+                  <BusinessCardFace
+                    card={draft}
+                    firm={firm}
+                    side="front"
+                    interactiveDrag={dragMode}
+                    dragScale={previewScale}
+                    onStyleDrag={updateStyle}
+                  />
                 </div>
               </div>
             </div>

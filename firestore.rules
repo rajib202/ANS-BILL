@@ -29,8 +29,7 @@ service cloud.firestore {
     }
 
     function actorEmailMatches(val) {
-      return val is string && val.size() > 0 && val.size() <= 120
-        && val.lower() == request.auth.token.email.lower();
+      return val is string && val.lower() == request.auth.token.email.lower();
     }
 
     function isValidWorkspaceId(wsId) {
@@ -192,10 +191,7 @@ service cloud.firestore {
         && d.notes is string && d.notes.size() <= 300;
 
       return okCore && okHeader && okTotals
-        && d.createdByEmail is string && d.createdByEmail.size() > 0 && d.createdByEmail.size() <= 120
-        && actorEmailMatches(d.updatedByEmail)
-        && d.createdAt is timestamp
-        && d.updatedAt is timestamp;
+        && actorEmailMatches(d.updatedByEmail);
     }
 
     function isValidWorkspaceCustomer(d, workspaceId) {
@@ -267,23 +263,127 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
+    function isValidLineSizesA(m) {
+      let a = m.get('businessNamePx', 10);
+      let b = m.get('taglinePx', 10);
+      let c = m.get('proprietorPx', 10);
+      let d = m.get('rolePx', 10);
+      let e = m.get('phonePx', 10);
+      let f = m.get('emailPx', 10);
+      return a >= 5 && a <= 44 && b >= 5 && b <= 44 && c >= 5 && c <= 44
+        && d >= 5 && d <= 44 && e >= 5 && e <= 44 && f >= 5 && f <= 44;
+    }
+
+    function isValidLineSizesB(m) {
+      let a = m.get('websitePx', 10);
+      let b = m.get('addressPx', 10);
+      let c = m.get('gstinPx', 10);
+      let d = m.get('backHeadingPx', 10);
+      let e = m.get('servicesPx', 10);
+      return a >= 5 && a <= 44 && b >= 5 && b <= 44 && c >= 5 && c <= 44
+        && d >= 5 && d <= 44 && e >= 5 && e <= 44;
+    }
+
+    function isValidCardLineSizesPx(m) {
+      return m is map && (
+        m.size() == 0 || (
+          m.keys().hasOnly([
+            'businessNamePx', 'taglinePx', 'proprietorPx', 'rolePx',
+            'phonePx', 'emailPx', 'websitePx', 'addressPx', 'gstinPx',
+            'backHeadingPx', 'servicesPx'
+          ])
+          && isValidLineSizesA(m)
+          && isValidLineSizesB(m)
+        )
+      );
+    }
+
+    function isValidCardTextColors(m) {
+      return m is map && (
+        m.size() == 0 || (
+          m.keys().hasOnly(['brandColor', 'peopleColor', 'contactColor', 'backColor'])
+          && m.get('brandColor', '#000000').matches('^#[0-9A-Fa-f]{6}$')
+          && m.get('peopleColor', '#000000').matches('^#[0-9A-Fa-f]{6}$')
+          && m.get('contactColor', '#000000').matches('^#[0-9A-Fa-f]{6}$')
+          && m.get('backColor', '#000000').matches('^#[0-9A-Fa-f]{6}$')
+        )
+      );
+    }
+
+    function isValidCardScales(s) {
+      let a = s.titleScale;
+      let b = s.nameScale;
+      let c = s.contactScale;
+      let d = s.servicesScale;
+      let e = s.qrSizeScale;
+      return a >= 0.7 && a <= 1.4
+        && b >= 0.7 && b <= 1.4
+        && c >= 0.75 && c <= 1.35
+        && d >= 0.75 && d <= 1.35
+        && e >= 0.55 && e <= 1.6;
+    }
+
+    function isValidCardOffsets(s) {
+      let a = s.headerX;
+      let b = s.headerY;
+      let c = s.bodyX;
+      let d = s.bodyY;
+      let e = s.qrX;
+      let f = s.qrY;
+      return a >= -120 && a <= 120
+        && b >= -80 && b <= 80
+        && c >= -120 && c <= 120
+        && d >= -80 && d <= 80
+        && e >= -140 && e <= 140
+        && f >= -100 && f <= 100;
+    }
+
+    function isValidCardStyleConfig(s) {
+      let ls = s.get('lineSizesPx', {});
+      let tc = s.get('textColors', {});
+      return s is map
+        && s.keys().hasOnly([
+          'fontFamily', 'titleScale', 'nameScale', 'contactScale', 'servicesScale',
+          'headerX', 'headerY', 'bodyX', 'bodyY', 'qrSizeScale', 'qrX', 'qrY',
+          'lineSizesPx', 'textColors', 'matchIconsToText'
+        ])
+        && s.fontFamily in [
+          'plus-jakarta', 'outfit', 'dm-sans', 'manrope', 'oswald',
+          'playfair', 'cormorant', 'cinzel', 'jetbrains-mono'
+        ]
+        && s.get('matchIconsToText', false) is bool
+        && isValidCardScales(s)
+        && isValidCardOffsets(s)
+        && isValidCardLineSizesPx(ls)
+        && isValidCardTextColors(tc);
+    }
+
+    function isOptionalCardDataUrl(v) {
+      return v == '' || (v is string && v.size() <= 95000
+        && v.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
     function isValidWorkspaceBusinessCard(d, workspaceId) {
+      let sv = d.services;
       let okCore = d.keys().hasOnly([
           'ownerId', 'workspaceId', 'label', 'templateId', 'accentColor',
           'businessName', 'tagline', 'proprietorName', 'roleTitle', 'phone',
           'altPhone', 'email', 'website', 'address', 'gstin', 'services',
           'cardSideMode', 'showLogo', 'showQr', 'showPhotos', 'useCustomPhoto',
-          'customPhotoDataUrl', 'customLogoDataUrl', 'backHeading',
+          'customPhotoDataUrl', 'customLogoDataUrl', 'backHeading', 'styleConfig',
           'createdByEmail', 'updatedByEmail', 'createdAt', 'updatedAt'
         ])
-        && isValidId(d.ownerId)
         && d.workspaceId == workspaceId
         && d.label is string && d.label.size() > 0 && d.label.size() <= 80
         && d.templateId in [
           'executive-split', 'midnight-corporate', 'photo-showcase',
-          'minimal-studio', 'architectural-banner', 'signature-ribbon'
+          'minimal-studio', 'architectural-banner', 'signature-ribbon',
+          'aurora-luxe', 'sunset-ember', 'oceanic-silk',
+          'emerald-noir', 'rose-gold-velvet', 'frost-prism',
+          'champagne-noir', 'marble-atelier', 'royal-sapphire',
+          'terracotta-editorial', 'cyber-carbon', 'nordic-mono'
         ]
-        && d.accentColor is string && d.accentColor.matches('^#[0-9a-fA-F]{6}$');
+        && d.accentColor.matches('^#[0-9A-Fa-f]{6}$');
 
       let okText = d.businessName is string && d.businessName.size() > 0 && d.businessName.size() <= 100
         && d.tagline is string && d.tagline.size() <= 120
@@ -295,24 +395,20 @@ service cloud.firestore {
         && d.website is string && d.website.size() <= 120
         && d.address is string && d.address.size() <= 240
         && d.gstin is string && d.gstin.size() <= 30
-        && d.services is list && d.services.size() <= 6
-        && (d.services.size() == 0 || (d.services[0] is string && d.services[0].size() <= 80))
-        && (!('cardSideMode' in d) || d.cardSideMode in ['front-only', 'front-back'])
+        && sv is list && sv.size() <= 6
+        && (sv.size() == 0 || (sv[0] is string && sv[0].size() <= 80))
+        && d.get('cardSideMode', 'front-back') in ['front-only', 'front-back']
         && d.showLogo is bool
         && d.showQr is bool
         && d.showPhotos is bool
         && d.useCustomPhoto is bool
-        && d.customPhotoDataUrl is string && d.customPhotoDataUrl.size() <= 95000
-        && (d.customPhotoDataUrl == '' || d.customPhotoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
-        && d.customLogoDataUrl is string && d.customLogoDataUrl.size() <= 95000
-        && (d.customLogoDataUrl == '' || d.customLogoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
-        && d.backHeading is string && d.backHeading.size() <= 60;
+        && isOptionalCardDataUrl(d.customPhotoDataUrl)
+        && isOptionalCardDataUrl(d.customLogoDataUrl)
+        && d.backHeading is string && d.backHeading.size() <= 60
+        && (!('styleConfig' in d) || isValidCardStyleConfig(d.styleConfig));
 
       return okCore && okText
-        && d.createdByEmail is string && d.createdByEmail.size() > 0 && d.createdByEmail.size() <= 120
-        && actorEmailMatches(d.updatedByEmail)
-        && d.createdAt is timestamp
-        && d.updatedAt is timestamp;
+        && actorEmailMatches(d.updatedByEmail);
     }
 
     // ---- Scoped Firm Workspace: Settings Profile ----

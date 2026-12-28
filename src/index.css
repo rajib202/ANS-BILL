@@ -47,8 +47,60 @@ body {
   flex-direction: column;
   justify-content: space-between;
   box-sizing: border-box;
+  font-kerning: none;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
   -webkit-print-color-adjust: exact !important;
   print-color-adjust: exact !important;
+}
+
+/* Normalized card canvas & conditional Stage-1 vertical gap tightening */
+.card-export-surface {
+  box-sizing: border-box;
+  font-kerning: none;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+}
+
+.card-fit-tight [data-card-zone="middle"] {
+  padding-top: 1px !important;
+  padding-bottom: 1px !important;
+}
+
+.card-fit-tight [data-card-zone="services-grid"] {
+  row-gap: 3.5px !important;
+  column-gap: 7px !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+
+.card-fit-tight [data-card-zone="services-tile"] {
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
+  padding-left: 6px !important;
+  padding-right: 6px !important;
+}
+
+.card-fit-tight [data-card-zone="services-inline"] {
+  row-gap: 2px !important;
+  column-gap: 7px !important;
+}
+
+.card-fit-tight [data-card-zone="contacts"] {
+  gap: 1.5px !important;
+}
+
+.card-fit-tight [data-card-zone="contacts"] > * + * {
+  margin-top: 1.5px !important;
+}
+
+.card-fit-tight [data-card-zone="divider"] {
+  margin-top: 2.5px !important;
+  margin-bottom: 2.5px !important;
+}
+
+.card-fit-tight [data-card-zone="footer"] {
+  padding-top: 3.5px !important;
 }
 
 .bill-table {

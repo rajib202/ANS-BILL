@@ -198,24 +198,83 @@ export function computeBillTotals(bill: BillDraft): BillTotals {
   };
 }
 
+export interface BillPaginationOptions {
+  showHsn?: boolean;
+  notes?: string;
+  termsCount?: number;
+  hasAmountInWords?: boolean;
+  amountWordsLen?: number;
+  customerNameLen?: number;
+  extraSummaryLines?: number;
+}
+
+function estimateItemVisualUnits(item: BillLineItem, showHsn: boolean): number {
+  const desc = (item.description || '').trim();
+  if (!desc) return 1;
+  const charsPerLine = showHsn ? 38 : 48;
+  const paragraphs = desc.split(/\r?\n/);
+  let totalLines = 0;
+  for (const para of paragraphs) {
+    const len = para.trim().length;
+    totalLines += Math.max(1, Math.ceil(len / charsPerLine));
+  }
+  const extraLines = Math.max(0, totalLines - 1);
+  return 1 + extraLines * 0.68;
+}
+
 /**
  * Splits bill line items into A4 pages.
- * - Page 1 keeps the authentic 15-row height when everything fits on 1 page.
- * - Multi-page bills place up to 18 rows on intermediate pages and leave room
- *   for totals, Bank Details, Terms, and Authorized Signatory on the last page.
+ * - Accounts for wrapped multi-line item descriptions as well as last-page
+ *   totals, notes, amount in words, and extra terms lines so rows never clip
+ *   or collide with Bank Details / Authorized Signatory / Footer artwork.
  */
 export function paginateBillItems(
   items: BillLineItem[],
-  hasExtraSummaryRows: boolean
+  hasExtraSummaryRows: boolean,
+  options: BillPaginationOptions = {}
 ): BillLineItem[][] {
-  const MAX_SINGLE_PAGE_ROWS = hasExtraSummaryRows ? 13 : 15;
-  const INTERMEDIATE_PAGE_ROWS = 20;
-  const LAST_PAGE_MAX_ROWS = hasExtraSummaryRows ? 11 : 14;
+  const showHsn = Boolean(options.showHsn);
+  const summaryLines =
+    options.extraSummaryLines !== undefined
+      ? options.extraSummaryLines
+      : hasExtraSummaryRows
+      ? 3
+      : 0;
+  const notesTrimmed = (options.notes || '').trim();
+  const termsCount = options.termsCount ?? 3;
+  const hasLongWords =
+    Boolean(options.hasAmountInWords) && (options.amountWordsLen ?? 0) > 78;
+  const hasLongCustomer = (options.customerNameLen ?? 0) > 56;
 
-  // Preserve all rows that have content, or keep at least the first row
+  // Base capacity in single-line row units on a single-page bill
+  let footerOverheadUnits = 0;
+  if (hasExtraSummaryRows) {
+    footerOverheadUnits += Math.max(2.6, summaryLines * 0.94);
+  }
+  if (notesTrimmed) {
+    footerOverheadUnits += Math.min(2.2, 0.9 + Math.floor(notesTrimmed.length / 72) * 0.65);
+  }
+  if (termsCount > 3) {
+    footerOverheadUnits += (termsCount - 3) * 0.65;
+  }
+  if (hasLongWords) {
+    footerOverheadUnits += 0.65;
+  }
+  if (hasLongCustomer) {
+    footerOverheadUnits += 0.6;
+  }
+
+  const SINGLE_PAGE_UNITS = Math.max(7.5, 16.0 - footerOverheadUnits);
+  const FIRST_INTERMEDIATE_UNITS = hasLongCustomer ? 19.2 : 20.0;
+  const LATER_INTERMEDIATE_UNITS = 21.2;
+  // Subsequent pages use a compact 30px continuation header instead of full bill meta
+  const LAST_PAGE_UNITS = Math.max(7.5, 16.8 - footerOverheadUnits);
+
   const activeItems = [...items];
+  const itemUnits = activeItems.map((it) => estimateItemVisualUnits(it, showHsn));
+  const totalUnits = itemUnits.reduce((acc, u) => acc + u, 0);
 
-  if (activeItems.length <= MAX_SINGLE_PAGE_ROWS) {
+  if (totalUnits <= SINGLE_PAGE_UNITS) {
     return [activeItems];
   }
 
@@ -223,20 +282,53 @@ export function paginateBillItems(
   let cursor = 0;
 
   while (cursor < activeItems.length) {
-    const remaining = activeItems.length - cursor;
-    if (remaining <= LAST_PAGE_MAX_ROWS) {
-      pages.push(activeItems.slice(cursor));
-      cursor = activeItems.length;
-    } else if (remaining <= INTERMEDIATE_PAGE_ROWS) {
-      // Leave at least 1 row (or split cleanly) so final footer block sits nicely
-      const take = Math.max(1, remaining - Math.min(LAST_PAGE_MAX_ROWS, Math.ceil(remaining / 2)));
-      pages.push(activeItems.slice(cursor, cursor + take));
-      cursor += take;
-    } else {
-      pages.push(activeItems.slice(cursor, cursor + INTERMEDIATE_PAGE_ROWS));
-      cursor += INTERMEDIATE_PAGE_ROWS;
+    const isFirstPage = pages.length === 0;
+    const maxIntermediate = isFirstPage ? FIRST_INTERMEDIATE_UNITS : LATER_INTERMEDIATE_UNITS;
+
+    let remainingUnits = 0;
+    for (let i = cursor; i < activeItems.length; i++) {
+      remainingUnits += itemUnits[i];
     }
+
+    if (remainingUnits <= LAST_PAGE_UNITS) {
+      pages.push(activeItems.slice(cursor));
+      break;
+    }
+
+    // Greedily fit items up to intermediate page capacity, leaving at least 1 item for the next/last page
+    let accUnits = 0;
+    let take = 0;
+    while (cursor + take < activeItems.length - 1) {
+      const nextU = itemUnits[cursor + take];
+      if (take > 0 && accUnits + nextU > maxIntermediate) break;
+      accUnits += nextU;
+      take++;
+    }
+
+    // If the remainder after taking `maxIntermediate` still fits within `LAST_PAGE_UNITS`
+    // or would leave too much on the last page, balance cleanly without exceeding `LAST_PAGE_UNITS`.
+    const leftoverUnits = remainingUnits - accUnits;
+    if (leftoverUnits > LAST_PAGE_UNITS && remainingUnits <= maxIntermediate + LAST_PAGE_UNITS) {
+      // Split roughly so the final page stays comfortably under LAST_PAGE_UNITS
+      let targetLast = 0;
+      let backIdx = activeItems.length - 1;
+      while (backIdx > cursor && targetLast + itemUnits[backIdx] <= LAST_PAGE_UNITS * 0.85) {
+        targetLast += itemUnits[backIdx];
+        backIdx--;
+      }
+      const balancedTake = Math.max(1, backIdx - cursor + 1);
+      let balancedUnits = 0;
+      for (let i = cursor; i < cursor + balancedTake; i++) balancedUnits += itemUnits[i];
+      if (balancedUnits <= maxIntermediate) {
+        take = balancedTake;
+      }
+    }
+
+    take = Math.max(1, take);
+    pages.push(activeItems.slice(cursor, cursor + take));
+    cursor += take;
   }
 
   return pages.length > 0 ? pages : [[]];
 }
+

@@ -204,7 +204,71 @@ export type BusinessCardTemplateId =
   | 'photo-showcase'
   | 'minimal-studio'
   | 'architectural-banner'
-  | 'signature-ribbon';
+  | 'signature-ribbon'
+  | 'aurora-luxe'
+  | 'sunset-ember'
+  | 'oceanic-silk'
+  | 'emerald-noir'
+  | 'rose-gold-velvet'
+  | 'frost-prism'
+  | 'champagne-noir'
+  | 'marble-atelier'
+  | 'royal-sapphire'
+  | 'terracotta-editorial'
+  | 'cyber-carbon'
+  | 'nordic-mono';
+
+export type CardFontFamilyId =
+  | 'plus-jakarta'
+  | 'outfit'
+  | 'dm-sans'
+  | 'manrope'
+  | 'oswald'
+  | 'playfair'
+  | 'cormorant'
+  | 'cinzel'
+  | 'jetbrains-mono';
+
+export type CardLineSizeKey =
+  | 'businessNamePx'
+  | 'taglinePx'
+  | 'proprietorPx'
+  | 'rolePx'
+  | 'phonePx'
+  | 'emailPx'
+  | 'websitePx'
+  | 'addressPx'
+  | 'gstinPx'
+  | 'backHeadingPx'
+  | 'servicesPx';
+
+export type CardLineSizesPx = Partial<Record<CardLineSizeKey, number>>;
+
+export type CardTextColorKey =
+  | 'brandColor'
+  | 'peopleColor'
+  | 'contactColor'
+  | 'backColor';
+
+export type CardTextColors = Partial<Record<CardTextColorKey, string>>;
+
+export interface CardStyleConfig {
+  fontFamily: CardFontFamilyId;
+  titleScale: number;
+  nameScale: number;
+  contactScale: number;
+  servicesScale: number;
+  headerX: number;
+  headerY: number;
+  bodyX: number;
+  bodyY: number;
+  qrSizeScale: number;
+  qrX: number;
+  qrY: number;
+  lineSizesPx?: CardLineSizesPx;
+  textColors?: CardTextColors;
+  matchIconsToText?: boolean;
+}
 
 export type CardPrintOrientation = 'landscape-18x12' | 'portrait-12x18';
 export type CardCutGuideMode = 'crop-marks' | 'dashed-lines' | 'tight-grid';
@@ -236,6 +300,7 @@ export interface BusinessCardDraft {
   customPhotoDataUrl: string;
   customLogoDataUrl: string;
   backHeading: string;
+  styleConfig?: CardStyleConfig;
   createdByEmail?: string;
   updatedByEmail?: string;
   createdAtMs?: number;

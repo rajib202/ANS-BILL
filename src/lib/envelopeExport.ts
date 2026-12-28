@@ -36,12 +36,12 @@ function waitForImages(container: HTMLElement): Promise<void> {
 }
 
 /**
- * Captures an unscaled offscreen envelope canvas at print-ready resolution (~240-300 DPI).
+ * Captures an unscaled offscreen envelope canvas at print-ready resolution (exact 300 DPI).
  */
 export async function captureEnvelopePng(
   node: HTMLElement,
   size: EnvelopeSizeSpec,
-  pixelRatio = 2.5
+  pixelRatio = 3.125
 ): Promise<string> {
   if (document.fonts && document.fonts.ready) {
     await document.fonts.ready;
@@ -110,7 +110,7 @@ export async function downloadEnvelopePng(
   size: EnvelopeSizeSpec,
   filenameBase: string
 ): Promise<string> {
-  const dataUrl = await captureEnvelopePng(node, size, 2.5);
+  const dataUrl = await captureEnvelopePng(node, size, 3.125);
   const file = await dataUrlToPngFile(dataUrl, `${filenameBase}-${size.shortLabel}`);
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
@@ -128,8 +128,8 @@ export async function exportEnvelopePdf(
   size: EnvelopeSizeSpec,
   filenameBase: string
 ): Promise<string> {
-  // Keep pixelRatio slightly lower on extra-large C4 so PDF stays lightweight and snappy
-  const ratio = size.id === 'c4' ? 2.0 : 2.5;
+  // Exact 300 DPI (96 * 3.125 = 300 DPI) across all envelope sizes while staying safely inside canvas limits
+  const ratio = 3.125;
   const dataUrl = await captureEnvelopePng(node, size, ratio);
   const pdf = new jsPDF({
     orientation: 'landscape',
@@ -185,7 +185,7 @@ export async function printEnvelopeDirectly(
 ): Promise<'iframe' | 'native' | 'blocked'> {
   let dataUrl = '';
   try {
-    const ratio = size.id === 'c4' ? 2.0 : 2.2;
+    const ratio = 3.125;
     dataUrl = await captureEnvelopePng(node, size, ratio);
   } catch {
     return triggerNativeEnvelopeFallbackPrint(size);
@@ -349,7 +349,7 @@ export async function shareEnvelopeViaWhatsApp(
   title: string,
   summaryText: string
 ): Promise<{ status: 'shared' | 'downloaded'; filename: string }> {
-  const dataUrl = await captureEnvelopePng(node, size, 2.2);
+  const dataUrl = await captureEnvelopePng(node, size, 3.125);
   const file = await dataUrlToPngFile(dataUrl, `${filenameBase}-${size.shortLabel}`);
 
   const nav = navigator as Navigator & {

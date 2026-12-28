@@ -1,5 +1,10 @@
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
+import {
+  applyNormalizedExportMetrics,
+  ensureSubtreeFontsLoaded,
+  getCachedFontEmbedCss,
+} from './exportFonts';
 
 function waitForImages(container: HTMLElement): Promise<void> {
   const imgs = Array.from(container.querySelectorAll('img'));
@@ -23,7 +28,10 @@ function waitForImages(container: HTMLElement): Promise<void> {
   ).then(() => undefined);
 }
 
-async function capturePageDataUrl(node: HTMLElement, pixelRatio = 2.5): Promise<string> {
+const A4_DPI_SCALE = 3.125; // 794x1123 CSS px @ 96 DPI * 3.125 = 2481x3509 px (exact 300 DPI A4)
+
+async function capturePageDataUrl(node: HTMLElement, pixelRatio = A4_DPI_SCALE): Promise<string> {
+  await ensureSubtreeFontsLoaded(node);
   await waitForImages(node);
 
   const wrapper = document.createElement('div');
@@ -48,12 +56,14 @@ async function capturePageDataUrl(node: HTMLElement, pixelRatio = 2.5): Promise<
   clone.style.width = '794px';
   clone.style.height = '1123px';
   clone.style.margin = '0';
+  applyNormalizedExportMetrics(clone);
 
   wrapper.appendChild(clone);
   document.body.appendChild(wrapper);
 
   try {
     await waitForImages(clone);
+    const fontEmbedCSS = await getCachedFontEmbedCss(clone);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
     return await toPng(clone, {
@@ -63,6 +73,7 @@ async function capturePageDataUrl(node: HTMLElement, pixelRatio = 2.5): Promise<
       cacheBust: false,
       backgroundColor: '#ffffff',
       skipAutoScale: true,
+      ...(fontEmbedCSS ? { fontEmbedCSS } : {}),
     });
   } finally {
     document.body.removeChild(wrapper);
@@ -89,7 +100,7 @@ async function buildPdfDocument(pageElements: HTMLElement[]): Promise<jsPDF> {
   const pageHeightMm = 297;
 
   for (let i = 0; i < pageElements.length; i++) {
-    const dataUrl = await capturePageDataUrl(pageElements[i], 2.5);
+    const dataUrl = await capturePageDataUrl(pageElements[i], A4_DPI_SCALE);
     if (i > 0) {
       pdf.addPage('a4', 'portrait');
     }
@@ -269,7 +280,7 @@ export async function printPagesReliably(
 
   const dataUrls: string[] = [];
   for (const el of pageElements) {
-    dataUrls.push(await capturePageDataUrl(el, 2.2));
+    dataUrls.push(await capturePageDataUrl(el, A4_DPI_SCALE));
   }
 
   const userActivation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;

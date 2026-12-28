@@ -20,6 +20,7 @@ import {
   BusinessCardTemplateId,
   BusinessProfile,
   CardLayoutMode,
+  CardStyleConfig,
   DocType,
   FirmWorkspaceId,
   PaymentMode,
@@ -41,6 +42,7 @@ import {
   normalizeLogoId,
   normalizeTemplateId,
 } from './defaults';
+import { normalizeCardStyleConfig } from './businessCardDefaults';
 import { buildDefaultProfileForFirm, getFirmConfig, isLegacyDefaultTagline } from './firms';
 import { joinAddressLines, splitAddressLines } from './addressLines';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -791,6 +793,7 @@ const CARD_ALLOWED_KEYS = new Set([
   'customPhotoDataUrl',
   'customLogoDataUrl',
   'backHeading',
+  'styleConfig',
   'createdByEmail',
   'updatedByEmail',
   'createdAt',
@@ -2262,6 +2265,18 @@ const VALID_CARD_TEMPLATES: BusinessCardTemplateId[] = [
   'minimal-studio',
   'architectural-banner',
   'signature-ribbon',
+  'aurora-luxe',
+  'sunset-ember',
+  'oceanic-silk',
+  'emerald-noir',
+  'rose-gold-velvet',
+  'frost-prism',
+  'champagne-noir',
+  'marble-atelier',
+  'royal-sapphire',
+  'terracotta-editorial',
+  'cyber-carbon',
+  'nordic-mono',
 ];
 
 const SAFE_CARD_IMAGE_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -2329,6 +2344,7 @@ function mapBusinessCardDoc(
     customPhotoDataUrl: sanitizeCardDataUrl(d.customPhotoDataUrl),
     customLogoDataUrl: sanitizeCardDataUrl(d.customLogoDataUrl),
     backHeading: clampStr(String(d.backHeading ?? 'Our Services'), 60),
+    styleConfig: normalizeCardStyleConfig(d.styleConfig as Partial<CardStyleConfig> | undefined),
     createdByEmail: typeof d.createdByEmail === 'string' ? d.createdByEmail : fallbackEmail,
     updatedByEmail: typeof d.updatedByEmail === 'string' ? d.updatedByEmail : fallbackEmail,
     createdAtMs: toMillis(d.createdAt),
@@ -2383,6 +2399,7 @@ export async function saveWorkspaceBusinessCard(
     customPhotoDataUrl: sanitizeCardDataUrl(draft.customPhotoDataUrl),
     customLogoDataUrl: sanitizeCardDataUrl(draft.customLogoDataUrl),
     backHeading: clampStr(draft.backHeading.trim() || 'Our Services', 60),
+    styleConfig: normalizeCardStyleConfig(draft.styleConfig),
     updatedByEmail: normalizedEmail,
     updatedAt: serverTimestamp(),
   };

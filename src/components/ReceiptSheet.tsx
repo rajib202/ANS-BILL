@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Scissors } from 'lucide-react';
 import {
   BusinessProfile,
@@ -46,6 +46,16 @@ interface SingleReceiptSlipProps {
   copyLabel?: string;
 }
 
+function measureReceiptOverflow(el: HTMLElement | null): number {
+  if (!el) return 1;
+  const ch = el.clientHeight;
+  const cw = el.clientWidth;
+  if (ch <= 0 || cw <= 0) return 1;
+  const hRatio = el.scrollHeight > ch + 1.5 ? el.scrollHeight / ch : 1;
+  const wRatio = el.scrollWidth > cw + 1.5 ? el.scrollWidth / cw : 1;
+  return Math.max(hRatio, wRatio);
+}
+
 const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
   receipt,
   profile,
@@ -90,6 +100,89 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
     receipt.customerGstin?.trim() ? `GSTIN: ${receipt.customerGstin.trim().toUpperCase()}` : '',
   ].filter(Boolean);
 
+  const leftColRef = useRef<HTMLDivElement>(null);
+  const rightColRef = useRef<HTMLDivElement>(null);
+  const [fontVersion, setFontVersion] = useState(0);
+  const [fitState, setFitState] = useState<{
+    key: string;
+    tight: boolean;
+    scale: number;
+    pass: number;
+  }>({
+    key: '',
+    tight: false,
+    scale: 1,
+    pass: 0,
+  });
+
+  const receiptFitKey = [
+    payerName,
+    payerMeta.join('|'),
+    words,
+    receipt.paymentFor,
+    receipt.notes,
+    modeLabel,
+    receipt.referenceNo,
+    amountFormatted,
+    hasLinkedBill ? `${linkedBillTotal}:${balanceDue}` : '',
+    firmDisplayName,
+    receipt.showStamp ? '1' : '0',
+    fontVersion,
+  ].join('::');
+
+  useLayoutEffect(() => {
+    if (fitState.key !== receiptFitKey) {
+      setFitState({ key: receiptFitKey, tight: false, scale: 1, pass: 0 });
+      return;
+    }
+
+    const ratio = Math.max(
+      measureReceiptOverflow(leftColRef.current),
+      measureReceiptOverflow(rightColRef.current)
+    );
+    if (ratio <= 1.008) return;
+
+    if (!fitState.tight) {
+      setFitState({ key: receiptFitKey, tight: true, scale: 1, pass: 1 });
+      return;
+    }
+
+    if (fitState.pass < 4 && fitState.scale > 0.74) {
+      const nextScale = Math.max(
+        0.74,
+        Number((fitState.scale * Math.min(0.95, 0.985 / ratio)).toFixed(3))
+      );
+      if (nextScale < fitState.scale - 0.005) {
+        setFitState({
+          key: receiptFitKey,
+          tight: true,
+          scale: nextScale,
+          pass: fitState.pass + 1,
+        });
+      }
+    }
+  }, [fitState, receiptFitKey]);
+
+  useLayoutEffect(() => {
+    let active = true;
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (!fonts) return;
+    const bump = () => {
+      if (active) setFontVersion((v) => v + 1);
+    };
+    fonts.ready.then(bump).catch(() => {});
+    fonts.addEventListener?.('loadingdone', bump);
+    return () => {
+      active = false;
+      fonts.removeEventListener?.('loadingdone', bump);
+    };
+  }, []);
+
+  const isCurrentKey = fitState.key === receiptFitKey;
+  const tight = isCurrentKey && fitState.tight;
+  const scale = isCurrentKey ? fitState.scale : 1;
+  const bodyPx = (base: number) => `${(base * scale).toFixed(2)}px`;
+
   return (
     <div
       className="relative w-[794px] h-[373px] bg-white overflow-hidden flex flex-col box-border select-none"
@@ -104,10 +197,10 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
       />
 
       {/* Header row (70px) — generous breathing room, zero voucher-size text */}
-      <div className="h-[70px] shrink-0 px-7 py-2 flex items-center justify-between gap-5 border-b border-slate-200">
+      <div className="h-[70px] shrink-0 px-7 py-1.5 flex items-center justify-between gap-5 border-b border-slate-200 overflow-hidden">
         {firm.fullLogoOnlyOnDocs ? (
           <div className="flex items-center gap-3.5 min-w-0 flex-1">
-            <div className="h-[50px] w-[204px] shrink-0 flex items-center justify-start">
+            <div className="h-[48px] w-[200px] shrink-0 flex items-center justify-start">
               <img
                 src={logoSrc}
                 alt={firmDisplayName}
@@ -116,18 +209,18 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
               />
             </div>
             <div
-              className="min-w-0 flex-1 flex flex-col justify-center gap-[3px] pl-3 border-l-2"
+              className="min-w-0 flex-1 flex flex-col justify-center gap-[2px] pl-3 border-l-2"
               style={{ borderColor: accentSecondary }}
             >
               {profile.tagline && (
                 <div
-                  className="text-[9.3px] font-semibold italic leading-[1.3] truncate"
+                  className="text-[9.2px] font-semibold italic leading-[1.26] truncate"
                   style={{ color: accentPrimary }}
                 >
                   {profile.tagline}
                 </div>
               )}
-              <div className="text-[9px] text-slate-500 leading-[1.3] truncate">
+              <div className="text-[8.9px] text-slate-500 leading-[1.26] truncate">
                 {contactBits.join('  ·  ')}
                 {profile.gstin ? `  ·  GSTIN: ${profile.gstin}` : ''}
               </div>
@@ -135,7 +228,7 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
           </div>
         ) : firm.id === 'dcg' && isDefaultDcgName(firmDisplayName) ? (
           <div className="flex items-center gap-3.5 min-w-0 flex-1">
-            <div className="h-[48px] w-[142px] shrink-0 flex items-center justify-start">
+            <div className="h-[44px] w-[138px] shrink-0 flex items-center justify-start">
               <img
                 src={logoSrc}
                 alt="DCG"
@@ -143,22 +236,22 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
                 draggable={false}
               />
             </div>
-            <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3px]">
+            <div className="min-w-0 flex-1 flex flex-col justify-center gap-[2px]">
               <DcgWordmark
                 surface="light-surface"
-                heightPx={19}
+                heightPx={17}
                 maxWidth="280px"
                 align="left"
               />
               {profile.tagline && (
                 <div
-                  className="text-[9px] font-semibold italic leading-[1.28] truncate pl-2 border-l-2"
+                  className="text-[8.8px] font-semibold italic leading-[1.24] truncate pl-2 border-l-2"
                   style={{ color: accentPrimary, borderColor: accentSecondary }}
                 >
                   {profile.tagline}
                 </div>
               )}
-              <div className="text-[8.8px] text-slate-500 leading-[1.28] truncate">
+              <div className="text-[8.6px] text-slate-500 leading-[1.24] truncate">
                 {contactBits.join('  ·  ')}
                 {profile.gstin ? `  ·  GSTIN: ${profile.gstin}` : ''}
               </div>
@@ -166,29 +259,29 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
           </div>
         ) : (
           <div className="flex items-center gap-3.5 min-w-0 flex-1">
-            <div className="h-[46px] w-[60px] shrink-0 flex items-center justify-center">
+            <div className="h-[44px] w-[58px] shrink-0 flex items-center justify-center">
               <img
                 src={logoSrc}
                 alt={firmDisplayName}
-                className="max-h-[46px] max-w-[60px] object-contain mix-blend-multiply"
+                className="max-h-[44px] max-w-[58px] object-contain mix-blend-multiply"
               />
             </div>
-            <div className="min-w-0 flex-1 flex flex-col justify-center gap-[2px]">
+            <div className="min-w-0 flex-1 flex flex-col justify-center gap-[1.5px]">
               <div
-                className="font-extrabold tracking-tight leading-[1.22] truncate"
+                className="font-extrabold tracking-tight leading-[1.18] truncate"
                 style={{ color: accentPrimary, fontSize: `${firmNameFontSize}px` }}
               >
                 {firmDisplayName}
               </div>
               {profile.tagline && (
                 <div
-                  className="text-[9.3px] font-semibold italic leading-[1.3] truncate pl-2 border-l-2"
+                  className="text-[9px] font-semibold italic leading-[1.24] truncate pl-2 border-l-2"
                   style={{ color: accentPrimary, borderColor: accentSecondary }}
                 >
                   {profile.tagline}
                 </div>
               )}
-              <div className="text-[9px] text-slate-500 leading-[1.3] truncate">
+              <div className="text-[8.8px] text-slate-500 leading-[1.24] truncate">
                 {contactBits.join('  ·  ')}
                 {profile.gstin ? `  ·  GSTIN: ${profile.gstin}` : ''}
               </div>
@@ -196,7 +289,7 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
           </div>
         )}
 
-        <div className="shrink-0 text-right flex flex-col items-end justify-center gap-1.5">
+        <div className="shrink-0 text-right flex flex-col items-end justify-center gap-1">
           <div
             className="text-[14px] font-extrabold tracking-[0.12em] uppercase leading-[1.2]"
             style={{ color: accentPrimary }}
@@ -265,7 +358,11 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
       </div>
 
       {/* Main receipt body (244px) with subtle firm logo watermark */}
-      <div className="relative flex-1 min-h-0 px-7 py-2.5 flex items-stretch overflow-hidden">
+      <div
+        className={`relative flex-1 min-h-0 px-7 ${
+          tight ? 'py-1.5' : 'py-2.5'
+        } flex items-stretch overflow-hidden`}
+      >
         {/* Subtle centered firm logo watermark */}
         <img
           src={logoSrc}
@@ -275,19 +372,31 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
         />
 
         {/* Left column (~63%) */}
-        <div className="relative z-10 flex-1 min-w-0 pr-6 flex flex-col justify-between">
-          <div className="space-y-1.5">
+        <div
+          ref={leftColRef}
+          className="relative z-10 flex-1 min-w-0 min-h-0 pr-6 flex flex-col justify-between overflow-hidden"
+        >
+          <div className={tight ? 'space-y-1' : 'space-y-1.5'}>
             {/* Received From */}
-            <div className="border-b border-dotted border-slate-300 pb-1.5">
-              <div className="text-[8.6px] font-semibold uppercase tracking-[0.08em] text-slate-500 leading-[1.2]">
+            <div className={`border-b border-dotted border-slate-300 ${tight ? 'pb-1' : 'pb-1.5'}`}>
+              <div
+                className="font-semibold uppercase tracking-[0.08em] text-slate-500 leading-[1.2]"
+                style={{ fontSize: bodyPx(8.6) }}
+              >
                 Received With Thanks From
               </div>
-              <div className="flex items-baseline justify-between gap-3 mt-0.5">
-                <div className="text-[12.5px] font-bold text-slate-900 leading-[1.32] truncate">
+              <div className="flex items-baseline justify-between gap-3 mt-0.5 min-w-0">
+                <div
+                  className="font-bold text-slate-900 leading-[1.28] break-words line-clamp-2 min-w-0"
+                  style={{ fontSize: bodyPx(12.2) }}
+                >
                   {payerName}
                 </div>
                 {payerMeta.length > 0 && (
-                  <div className="text-[8.8px] font-mono text-slate-500 shrink-0 whitespace-nowrap tabular-nums leading-[1.25]">
+                  <div
+                    className="font-mono text-slate-500 shrink-0 whitespace-nowrap tabular-nums leading-[1.25]"
+                    style={{ fontSize: bodyPx(8.7) }}
+                  >
                     {payerMeta.join(' · ')}
                   </div>
                 )}
@@ -295,29 +404,41 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
             </div>
 
             {/* Sum in Words */}
-            <div className="border-b border-dotted border-slate-300 pb-1.5">
-              <div className="text-[8.6px] font-semibold uppercase tracking-[0.08em] text-slate-500 leading-[1.2]">
+            <div className={`border-b border-dotted border-slate-300 ${tight ? 'pb-1' : 'pb-1.5'}`}>
+              <div
+                className="font-semibold uppercase tracking-[0.08em] text-slate-500 leading-[1.2]"
+                style={{ fontSize: bodyPx(8.6) }}
+              >
                 The Sum of Rupees
               </div>
               <div
-                className="font-medium italic text-slate-800 leading-[1.34] mt-0.5 break-words"
-                style={{ fontSize: words.length > 85 ? '9.6px' : '10.4px' }}
+                className="font-medium italic text-slate-800 leading-[1.3] mt-0.5 break-words"
+                style={{ fontSize: bodyPx(words.length > 85 ? 9.5 : 10.3) }}
               >
                 {words}
               </div>
             </div>
 
             {/* Payment Purpose / Notes */}
-            <div className="border-b border-dotted border-slate-300 pb-1.5">
-              <div className="text-[8.6px] font-semibold uppercase tracking-[0.08em] text-slate-500 leading-[1.2]">
+            <div className={`border-b border-dotted border-slate-300 ${tight ? 'pb-1' : 'pb-1.5'}`}>
+              <div
+                className="font-semibold uppercase tracking-[0.08em] text-slate-500 leading-[1.2]"
+                style={{ fontSize: bodyPx(8.6) }}
+              >
                 Being Payment Towards
               </div>
-              <div className="text-[10.8px] font-medium text-slate-800 leading-[1.32] mt-0.5 truncate">
+              <div
+                className="font-medium text-slate-800 leading-[1.28] mt-0.5 break-words line-clamp-2"
+                style={{ fontSize: bodyPx(10.6) }}
+              >
                 {receipt.paymentFor?.trim() ||
                   (hasLinkedBill ? `Payment against Bill No. ${receipt.linkedBillNumber}` : 'Payment received')}
               </div>
               {receipt.notes?.trim() && (
-                <div className="text-[9.2px] text-slate-500 leading-[1.3] truncate mt-0.5">
+                <div
+                  className="text-slate-500 leading-[1.26] break-words line-clamp-2 mt-0.5"
+                  style={{ fontSize: bodyPx(9.1) }}
+                >
                   Note: {receipt.notes.trim()}
                 </div>
               )}
@@ -325,29 +446,51 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
           </div>
 
           {/* Payment Details Strip */}
-          <div className="pt-1.5">
-            <div className="grid grid-cols-3 gap-3 border border-slate-200 rounded-md px-3 py-1.5 bg-white/90">
+          <div className={tight ? 'pt-1 shrink-0' : 'pt-1.5 shrink-0'}>
+            <div
+              className={`grid grid-cols-3 gap-3 border border-slate-200 rounded-md px-3 ${
+                tight ? 'py-1' : 'py-1.5'
+              } bg-white/90`}
+            >
               <div className="min-w-0">
-                <div className="text-[8px] font-semibold uppercase tracking-wider text-slate-400 leading-[1.25]">
+                <div
+                  className="font-semibold uppercase tracking-wider text-slate-400 leading-[1.2]"
+                  style={{ fontSize: bodyPx(8) }}
+                >
                   Payment Mode
                 </div>
-                <div className="text-[10.5px] font-bold text-slate-900 leading-[1.35] truncate mt-0.5">
+                <div
+                  className="font-bold text-slate-900 leading-[1.3] truncate mt-0.5"
+                  style={{ fontSize: bodyPx(10.4) }}
+                >
                   {modeLabel}
                 </div>
               </div>
               <div className="min-w-0 border-l border-slate-200 pl-3">
-                <div className="text-[8px] font-semibold uppercase tracking-wider text-slate-400 leading-[1.25]">
+                <div
+                  className="font-semibold uppercase tracking-wider text-slate-400 leading-[1.2]"
+                  style={{ fontSize: bodyPx(8) }}
+                >
                   Ref / UTR / Cheque
                 </div>
-                <div className="text-[10px] font-mono font-semibold text-slate-800 leading-[1.35] truncate mt-0.5 tabular-nums">
+                <div
+                  className="font-mono font-semibold text-slate-800 leading-[1.3] truncate mt-0.5 tabular-nums"
+                  style={{ fontSize: bodyPx(9.9) }}
+                >
                   {receipt.referenceNo?.trim() || '—'}
                 </div>
               </div>
               <div className="min-w-0 border-l border-slate-200 pl-3">
-                <div className="text-[8px] font-semibold uppercase tracking-wider text-slate-400 leading-[1.25]">
+                <div
+                  className="font-semibold uppercase tracking-wider text-slate-400 leading-[1.2]"
+                  style={{ fontSize: bodyPx(8) }}
+                >
                   {receipt.paymentMode === 'cheque' ? 'Cheque Date' : 'Txn Date'}
                 </div>
-                <div className="text-[10px] font-mono font-semibold text-slate-800 leading-[1.35] truncate mt-0.5 tabular-nums">
+                <div
+                  className="font-mono font-semibold text-slate-800 leading-[1.3] truncate mt-0.5 tabular-nums"
+                  style={{ fontSize: bodyPx(9.9) }}
+                >
                   {receipt.instrumentDate
                     ? formatDisplayDate(receipt.instrumentDate)
                     : formatDisplayDate(receipt.receiptDate) || '—'}
@@ -356,7 +499,12 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
             </div>
 
             {hasLinkedBill && linkedBillTotal > 0 && (
-              <div className="mt-1.5 flex items-center justify-between gap-3 text-[9.5px] text-slate-600 px-0.5 leading-[1.35] tabular-nums">
+              <div
+                className={`${
+                  tight ? 'mt-1' : 'mt-1.5'
+                } flex items-center justify-between gap-2 text-slate-600 px-0.5 leading-[1.3] tabular-nums`}
+                style={{ fontSize: bodyPx(9.3) }}
+              >
                 <span className="whitespace-nowrap">
                   Bill Total:{' '}
                   <strong className="font-mono text-slate-800">
@@ -385,10 +533,13 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
         </div>
 
         {/* Right column (234px fixed): Amount Received box + Stamp & Signatory */}
-        <div className="relative z-10 w-[234px] shrink-0 pl-5 border-l border-slate-200 flex flex-col justify-between">
+        <div
+          ref={rightColRef}
+          className="relative z-10 w-[234px] shrink-0 min-h-0 pl-5 border-l border-slate-200 flex flex-col justify-between overflow-hidden"
+        >
           {/* Amount box */}
           <div
-            className="rounded-lg border px-3 py-2.5 text-center"
+            className={`rounded-lg border px-3 ${tight ? 'py-2' : 'py-2.5'} text-center`}
             style={{
               backgroundColor: tintBg,
               borderColor: accentPrimary,
@@ -401,18 +552,18 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
               Amount Received
             </div>
             <div
-              className="font-mono font-extrabold tabular-nums leading-[1.25] mt-1 whitespace-nowrap"
-              style={{ color: accentPrimary, fontSize: `${amountFontSize}px` }}
+              className="font-mono font-extrabold tabular-nums leading-[1.22] mt-1 whitespace-nowrap"
+              style={{ color: accentPrimary, fontSize: `${(amountFontSize * Math.max(0.86, scale)).toFixed(2)}px` }}
             >
               {amountFormatted}
             </div>
-            <div className="mt-1 text-[8px] font-medium text-slate-500 uppercase tracking-wider leading-[1.25]">
+            <div className="mt-1 text-[8px] font-medium text-slate-500 uppercase tracking-wider leading-[1.22]">
               Subject to realization
             </div>
           </div>
 
           {/* Authorized Signatory + Stamp */}
-          <div className="text-center flex flex-col items-center justify-end mt-2">
+          <div className={`text-center flex flex-col items-center justify-end ${tight ? 'mt-1' : 'mt-2'}`}>
             {firm.id === 'dcg' && isDefaultDcgName(firmDisplayName) ? (
               <div className="flex items-center justify-center gap-1 max-w-full leading-[1.28]">
                 <span className="font-semibold text-[9.2px] shrink-0" style={{ color: accentPrimary }}>
@@ -434,12 +585,16 @@ const SingleReceiptSlip: React.FC<SingleReceiptSlipProps> = ({
                 For {firmDisplayName}
               </div>
             )}
-            <div className="h-[68px] w-full flex items-center justify-center my-1">
+            <div
+              className={`w-full flex items-center justify-center overflow-hidden ${
+                tight ? 'h-[58px] my-0.5' : 'h-[68px] my-1'
+              }`}
+            >
               {receipt.showStamp && (
                 <img
                   src={stampSrc}
                   alt="Authorized Stamp & Signature"
-                  className="max-h-[68px] max-w-[162px] object-contain mix-blend-multiply"
+                  className={`${tight ? 'max-h-[56px]' : 'max-h-[68px]'} max-w-[162px] object-contain mix-blend-multiply`}
                 />
               )}
             </div>

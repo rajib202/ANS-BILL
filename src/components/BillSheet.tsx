@@ -244,7 +244,21 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
   const theme = getThemeTokens(activeTemplateId);
 
   const hasExtraSummaryRows = bill.discountEnabled || bill.gstEnabled;
-  const pages = paginateBillItems(bill.items, hasExtraSummaryRows);
+  const extraSummaryLinesCount =
+    (hasExtraSummaryRows ? 1 : 0) +
+    (bill.discountEnabled && totals.discountAmount > 0 ? 1 : 0) +
+    (bill.gstEnabled ? (bill.gstMode === 'CGST_SGST' ? 2 : 1) : 0) +
+    (hasExtraSummaryRows && totals.roundOff !== 0 ? 1 : 0);
+  const pages = paginateBillItems(bill.items, hasExtraSummaryRows, {
+    showHsn: bill.showHsn,
+    notes: bill.notes,
+    termsCount: profile.terms.length,
+    hasAmountInWords: bill.showWords && totals.grandTotal > 0,
+    amountWordsLen: totals.amountInWords.length,
+    customerNameLen:
+      (bill.customerName || '').length + (bill.customerGstin ? bill.customerGstin.length + 12 : 0),
+    extraSummaryLines: extraSummaryLinesCount,
+  });
   const totalPages = pages.length;
   const isQuote = bill.docType === 'quote';
   const showHsn = Boolean(bill.showHsn);
@@ -335,16 +349,30 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
           (isLastPage && bill.gstEnabled ? (bill.gstMode === 'CGST_SGST' ? 2 : 1) : 0) +
           (isLastPage && hasExtraSummaryRows && totals.roundOff !== 0 ? 1 : 0);
 
+        const lastPageTextDeduction = isLastPage
+          ? (bill.notes.trim() ? 22 : 0) +
+            (bill.showWords && totals.grandTotal > 0 && totals.amountInWords.length > 78 ? 14 : 0) +
+            Math.max(0, profile.terms.length - 3) * 14
+          : 0;
+        const firstPageCustomerDeduction =
+          isFirstPage && (bill.customerName || '').length + (bill.customerGstin ? bill.customerGstin.length + 12 : 0) > 56
+            ? 14
+            : 0;
+
         // Mathematically guaranteed to fit inside 1123px A4 height so the FULL 126px footer, Terms, and clean round stamp NEVER clip or touch.
         const maxRowsBudget = isLastPage
-          ? hasExtraSummaryRows
-            ? Math.max(176, 308 - extraLinesCount * 22)
-            : 356
-          : 572;
+          ? Math.max(
+              152,
+              (hasExtraSummaryRows ? 308 - extraLinesCount * 22 : 356) -
+                lastPageTextDeduction -
+                firstPageCustomerDeduction
+            )
+          : Math.max(520, 572 - firstPageCustomerDeduction);
         const rowHeightPx = Math.max(
-          20,
+          19,
           Math.min(isLastPage ? 24 : 33, Math.floor((maxRowsBudget / Math.max(1, rows.length)) * 10) / 10)
         );
+        const isTightTable = isLastPage && (lastPageTextDeduction > 0 || extraLinesCount >= 4 || rows.length >= 12);
 
         const cleanDisplayBillNo = bill.billNumber || '';
         const cleanDisplayDate = formatDisplayDate(bill.billDate);
@@ -491,7 +519,7 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
             >
               <div className="min-h-0">
                 {/* Centered Title Badge */}
-                <div className="flex justify-center items-center mb-3" style={{ height: '42px' }}>
+                <div className={`flex justify-center items-center ${isTightTable ? 'mb-2' : 'mb-3'}`} style={{ height: '42px' }}>
                   {useExactOriginalBadge ? (
                     <img
                       src="/assets/bill/bill_memo_badge.png"
@@ -510,7 +538,7 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
 
                 {/* Bill Meta Fields */}
                 {isFirstPage ? (
-                  <div className="mb-3.5 space-y-3 text-[#0f172a]" style={{ fontSize: '12.5px' }}>
+                  <div className={`${isTightTable ? 'mb-2.5 space-y-2' : 'mb-3.5 space-y-3'} text-[#0f172a]`} style={{ fontSize: '12.5px' }}>
                     <div className="flex items-end justify-between gap-6">
                       <div className="flex items-end gap-2" style={{ width: isQuote && bill.validUntil ? '248px' : '278px' }}>
                         <span className="font-medium whitespace-nowrap text-[#111827] pb-[3px] leading-[1.3]">
@@ -559,22 +587,22 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-end gap-2 w-full">
-                      <span className="font-medium whitespace-nowrap text-[#111827] pb-[3px] leading-[1.3]">
+                    <div className="flex items-start gap-2 w-full">
+                      <span className="font-medium whitespace-nowrap text-[#111827] pt-[2px] leading-[1.3]">
                         Customer Name / Address:
                       </span>
                       <span
-                        className="flex-1 border-b pb-[4px] px-2 font-medium text-[#0f172a] truncate leading-[1.35]"
+                        className="flex-1 min-w-0 border-b pb-[3px] px-2 font-medium text-[#0f172a] leading-[1.32] break-words"
                         style={{
                           minHeight: '22px',
-                          fontSize: '12.5px',
+                          fontSize: '12px',
                           borderColor: theme.tableBorder,
                         }}
                       >
                         {bill.customerName}
                         {bill.customerGstin ? (
                           <span
-                            className="ml-2 text-[10.5px] font-semibold"
+                            className="ml-2 text-[10.5px] font-semibold whitespace-nowrap"
                             style={{ color: theme.accentText }}
                           >
                             (GSTIN: {bill.customerGstin})
@@ -1048,10 +1076,10 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                 {/* Amount in Words */}
                 {isLastPage && bill.showWords && totals.grandTotal > 0 && (
                   <div
-                    className="mt-2 px-3 py-1.5 rounded text-[#0f172a]"
+                    className={`${isTightTable ? 'mt-1.5 px-2.5 py-1' : 'mt-2 px-3 py-1.5'} rounded text-[#0f172a] break-words`}
                     style={{
                       fontSize: '10.5px',
-                      lineHeight: 1.38,
+                      lineHeight: 1.36,
                       backgroundColor: theme.wordsBg,
                       border: `1px solid ${theme.wordsBorder}`,
                     }}
@@ -1066,8 +1094,8 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                 {/* Optional Bill Note */}
                 {isLastPage && bill.notes.trim() && (
                   <div
-                    className="mt-1.5 text-[#334155] truncate"
-                    style={{ fontSize: '10px', lineHeight: 1.36 }}
+                    className={`${isTightTable ? 'mt-1' : 'mt-1.5'} text-[#334155] break-words`}
+                    style={{ fontSize: '9.8px', lineHeight: 1.34 }}
                   >
                     <span className="font-semibold" style={{ color: theme.accentText }}>
                       Note:{' '}
@@ -1079,7 +1107,7 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
 
               {/* ================= BOTTOM BANK, TERMS & SIGNATORY ================= */}
               {isLastPage ? (
-                <div className="pt-3 shrink-0">
+                <div className={`${isTightTable ? 'pt-2' : 'pt-3'} shrink-0`}>
                   <div className="flex items-stretch justify-between gap-5">
                     <div className="flex flex-col justify-end flex-1 min-w-0">
                       <div className="flex items-stretch gap-2.5">
@@ -1088,19 +1116,19 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                           style={{
                             border: `1.5px solid ${theme.bankBorder}`,
                             borderRadius: theme.bankRadius,
-                            padding: '10px 13px',
-                            maxWidth: shouldShowQr && upiQrDataUrl ? '266px' : '286px',
-                            fontSize: '10.8px',
-                            lineHeight: 1.46,
+                            padding: isTightTable ? '8px 11px' : '10px 13px',
+                            maxWidth: shouldShowQr && upiQrDataUrl ? '266px' : '296px',
+                            fontSize: '10.6px',
+                            lineHeight: 1.42,
                             backgroundColor: '#ffffff',
                           }}
                         >
-                          <div className="font-bold text-[#0b1526] mb-1" style={{ fontSize: '11.6px' }}>
+                          <div className="font-bold text-[#0b1526] mb-0.5" style={{ fontSize: '11.4px' }}>
                             Bank Details:
                           </div>
-                          <div className="truncate">Bank: {profile.bankName}</div>
-                          <div className="tabular-nums truncate">A/C No.: {profile.accountNo}</div>
-                          <div className="tabular-nums truncate">IFSC: {profile.ifsc}</div>
+                          <div className="break-words">Bank: {profile.bankName}</div>
+                          <div className="tabular-nums break-words">A/C No.: {profile.accountNo}</div>
+                          <div className="tabular-nums break-words">IFSC: {profile.ifsc}</div>
                         </div>
 
                         {shouldShowQr && upiQrDataUrl && (
@@ -1131,13 +1159,16 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                       </div>
 
                       {profile.terms.length > 0 && (
-                        <div className="mt-2.5 text-[#0f172a]">
-                          <div className="font-bold text-[#0b1526] mb-1" style={{ fontSize: '11px' }}>
+                        <div className={`${isTightTable ? 'mt-1.5' : 'mt-2.5'} text-[#0f172a]`}>
+                          <div className="font-bold text-[#0b1526] mb-0.5" style={{ fontSize: '10.8px' }}>
                             Terms &amp; Conditions:
                           </div>
-                          <ol className="list-none space-y-[2.5px]" style={{ fontSize: '9.5px', lineHeight: 1.36 }}>
+                          <ol
+                            className="list-none space-y-[2px]"
+                            style={{ fontSize: profile.terms.length > 4 ? '9px' : '9.5px', lineHeight: 1.32 }}
+                          >
                             {profile.terms.map((term, i) => (
-                              <li key={i} className="pl-1">
+                              <li key={i} className="pl-1 break-words">
                                 {i + 1}. {renderTermText(term, profile.proprietor)}
                               </li>
                             ))}
@@ -1189,8 +1220,8 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                       })()}
 
                       <div
-                        className="relative flex items-center justify-center w-full"
-                        style={{ height: '120px' }}
+                        className="relative flex items-center justify-center w-full overflow-hidden"
+                        style={{ height: '116px' }}
                       >
                         {bill.showSignature ? (() => {
                           const hasCustom = Boolean(signature?.dataUrl);
@@ -1204,6 +1235,7 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                             isDefaultStamp && rawWidth === 120
                               ? firm.defaultStampMaxWidth
                               : Math.min(rawWidth, isDefaultStamp ? Math.max(firm.defaultStampMaxWidth, 220) : 220);
+                          const clampedOffsetY = Math.max(-14, Math.min(14, profile.signatureOffsetY || 0));
                           return (
                             <img
                               src={imgSrc}
@@ -1215,8 +1247,8 @@ export const BillSheetSet: React.FC<BillSheetSetProps> = ({
                               className="object-contain select-none mix-blend-multiply pointer-events-none"
                               style={{
                                 width: `${displayWidth}px`,
-                                maxHeight: isDefaultStamp ? `${firm.defaultStampMaxHeight}px` : '112px',
-                                transform: `translateY(${profile.signatureOffsetY || 0}px)`,
+                                maxHeight: isDefaultStamp ? `${Math.min(firm.defaultStampMaxHeight, 108)}px` : '106px',
+                                transform: `translateY(${clampedOffsetY}px)`,
                               }}
                               draggable={false}
                             />

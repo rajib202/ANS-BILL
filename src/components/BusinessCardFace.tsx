@@ -1,13 +1,37 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Globe, Mail, MapPin, Phone } from 'lucide-react';
-import { BusinessCardDraft } from '../types/billing';
+import { BusinessCardDraft, CardStyleConfig } from '../types/billing';
 import { FirmConfig } from '../lib/firms';
-import { buildVCardString } from '../lib/businessCardDefaults';
+import {
+  buildVCardString,
+  getCardFontCss,
+  normalizeCardStyleConfig,
+} from '../lib/businessCardDefaults';
 import { getFilledAddressLines } from '../lib/addressLines';
 import { CARD_RENDER_HEIGHT, CARD_RENDER_WIDTH } from '../lib/cardExport';
 import { getServiceIcon } from '../lib/serviceIcons';
 import { DcgWordmark, isDefaultDcgName } from './BrandWordmark';
+
+function measureElementOverflowRatio(el: HTMLElement): number {
+  const ch = el.clientHeight;
+  const cw = el.clientWidth;
+  if (ch <= 4 || cw <= 4) return 1;
+  let maxRatio = 1;
+  if (el.scrollHeight > ch + 1.5) {
+    maxRatio = Math.max(maxRatio, el.scrollHeight / ch);
+  }
+  if (el.scrollWidth > cw + 1.5) {
+    maxRatio = Math.max(maxRatio, el.scrollWidth / cw);
+  }
+  for (let i = 0; i < el.children.length; i++) {
+    const child = el.children[i] as HTMLElement;
+    if (child.scrollHeight > ch + 1.5) {
+      maxRatio = Math.max(maxRatio, child.scrollHeight / ch);
+    }
+  }
+  return maxRatio;
+}
 
 interface BusinessCardFaceProps {
   card: BusinessCardDraft;
@@ -17,6 +41,9 @@ interface BusinessCardFaceProps {
   heightPx?: number;
   className?: string;
   innerRef?: React.Ref<HTMLDivElement>;
+  interactiveDrag?: boolean;
+  dragScale?: number;
+  onStyleDrag?: (patch: Partial<CardStyleConfig>) => void;
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -60,6 +87,16 @@ function hexAlpha(hex: string, alpha: number): string {
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function getBrandMonogram(name: string): string {
+  const words = name
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'BC';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
 function CardImg({
@@ -111,13 +148,249 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
   heightPx = CARD_RENDER_HEIGHT,
   className = '',
   innerRef,
+  interactiveDrag = false,
+  dragScale = 1,
+  onStyleDrag,
 }) => {
   const accent = safeHex(card.accentColor, firm.accentHex);
   const accentDark = darkenHex(accent, 0.6);
-  const accentDeep = darkenHex(accent, 0.36);
-  const accentSoft = hexAlpha(accent, 0.09);
-  const accentBorder = hexAlpha(accent, 0.24);
-  const accentLight = lightenHex(accent, 0.32);
+  const accentDeep = darkenHex(accent, 0.34);
+  const accentSoft = hexAlpha(accent, 0.085);
+  const accentBorder = hexAlpha(accent, 0.26);
+  const accentLight = lightenHex(accent, 0.34);
+
+  const styleCfg = useMemo(
+    () => normalizeCardStyleConfig(card.styleConfig),
+    [card.styleConfig]
+  );
+  const activeFontCss = getCardFontCss(styleCfg.fontFamily);
+  const lineSizes = styleCfg.lineSizesPx || {};
+
+  const cardRootRef = useRef<HTMLDivElement | null>(null);
+  const setComposedRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      cardRootRef.current = el;
+      if (typeof innerRef === 'function') {
+        innerRef(el);
+      } else if (innerRef && typeof innerRef === 'object') {
+        (innerRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+      }
+    },
+    [innerRef]
+  );
+
+  const [fontTick, setFontTick] = useState(0);
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.fonts) return;
+    let alive = true;
+    void document.fonts.ready.then(() => {
+      if (alive) setFontTick((t) => t + 1);
+    });
+    const onDone = () => {
+      if (alive) setFontTick((t) => t + 1);
+    };
+    document.fonts.addEventListener?.('loadingdone', onDone);
+    return () => {
+      alive = false;
+      document.fonts.removeEventListener?.('loadingdone', onDone);
+    };
+  }, [styleCfg.fontFamily]);
+
+  const layoutKey = useMemo(
+    () =>
+      JSON.stringify([
+        card.templateId,
+        side,
+        widthPx,
+        heightPx,
+        card.cardSideMode,
+        card.businessName,
+        card.tagline,
+        card.proprietorName,
+        card.roleTitle,
+        card.phone,
+        card.altPhone,
+        card.email,
+        card.website,
+        card.address,
+        card.gstin,
+        card.backHeading,
+        card.services,
+        card.showLogo,
+        card.showQr,
+        card.showPhotos,
+        card.useCustomPhoto,
+        styleCfg,
+        fontTick,
+      ]),
+    [card, side, widthPx, heightPx, styleCfg, fontTick]
+  );
+
+  const [fitState, setFitState] = useState<{
+    key: string;
+    tight: boolean;
+    scale: number;
+    passes: number;
+  }>({ key: '', tight: false, scale: 1, passes: 0 });
+
+  const fitTight = fitState.key === layoutKey ? fitState.tight : false;
+  const fitScale = fitState.key === layoutKey ? fitState.scale : 1;
+
+  useLayoutEffect(() => {
+    const root = cardRootRef.current;
+    if (!root) return;
+
+    const zones = root.querySelectorAll<HTMLElement>(
+      '[data-card-zone="middle"], [data-card-zone="services-grid"], [data-card-zone="services-inline"], [data-card-zone="contacts"], [data-card-fit-root]'
+    );
+    let maxRatio = measureElementOverflowRatio(root);
+    for (let i = 0; i < zones.length; i++) {
+      maxRatio = Math.max(maxRatio, measureElementOverflowRatio(zones[i]));
+    }
+
+    if (maxRatio <= 1.015) return;
+
+    const cur =
+      fitState.key === layoutKey
+        ? fitState
+        : { key: layoutKey, tight: false, scale: 1, passes: 0 };
+
+    if (!cur.tight) {
+      setFitState({ key: layoutKey, tight: true, scale: 1, passes: 1 });
+      return;
+    }
+
+    if (cur.passes >= 4 || cur.scale <= 0.62) return;
+
+    const dampenedFactor = Math.min(0.94, Math.max(0.68, 1 / Math.pow(maxRatio, 0.72)));
+    const nextScale = Math.max(0.62, Math.round(cur.scale * dampenedFactor * 100) / 100);
+    if (nextScale < cur.scale - 0.01) {
+      setFitState({
+        key: layoutKey,
+        tight: true,
+        scale: nextScale,
+        passes: cur.passes + 1,
+      });
+    }
+  }, [layoutKey, fitState]);
+
+  const scalePx = (val: number) =>
+    `${fitScale < 1 ? Math.max(5, Math.round(val * fitScale * 10) / 10) : val}px`;
+
+  const pxTagline = (base: number) =>
+    scalePx(lineSizes.taglinePx ?? Math.round(base * styleCfg.titleScale * 10) / 10);
+  const pxProprietor = (base: number) =>
+    scalePx(lineSizes.proprietorPx ?? Math.round(base * styleCfg.nameScale * 10) / 10);
+  const pxRole = (base: number) =>
+    scalePx(lineSizes.rolePx ?? Math.round(base * styleCfg.nameScale * 10) / 10);
+  const pxPhone = (base: number) =>
+    scalePx(lineSizes.phonePx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+  const pxEmail = (base: number) =>
+    scalePx(lineSizes.emailPx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+  const pxWebsite = (base: number) =>
+    scalePx(lineSizes.websitePx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+  const pxAddress = (base: number) =>
+    scalePx(lineSizes.addressPx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+  const pxGstin = (base: number) =>
+    scalePx(lineSizes.gstinPx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+  const pxBackHeading = (base: number) => scalePx(lineSizes.backHeadingPx ?? base);
+  const pxServices = (base: number) =>
+    scalePx(lineSizes.servicesPx ?? Math.round(base * styleCfg.servicesScale * 10) / 10);
+  const textColors = styleCfg.textColors || {};
+  const matchIcons = styleCfg.matchIconsToText === true;
+  const brandHex = textColors.brandColor;
+  const peopleHex = textColors.peopleColor;
+  const contactHex = textColors.contactColor;
+  const backHex = textColors.backColor;
+  const svcIconColor = (fallback?: string) => (matchIcons && backHex ? backHex : fallback);
+
+  const dragStateRef = useRef<{
+    target: 'header' | 'body' | 'qr';
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  const makeDragHandlers = (target: 'header' | 'body' | 'qr') => {
+    if (!interactiveDrag || !onStyleDrag) return {};
+    const origX = target === 'header' ? styleCfg.headerX : target === 'body' ? styleCfg.bodyX : styleCfg.qrX;
+    const origY = target === 'header' ? styleCfg.headerY : target === 'body' ? styleCfg.bodyY : styleCfg.qrY;
+    const minX = target === 'qr' ? -140 : -120;
+    const maxX = target === 'qr' ? 140 : 120;
+    const minY = target === 'qr' ? -100 : -80;
+    const maxY = target === 'qr' ? 100 : 80;
+    return {
+      onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+        e.stopPropagation();
+        try {
+          (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+        } catch {
+          // ignore unsupported synthetic pointer capture
+        }
+        dragStateRef.current = {
+          target,
+          startX: e.clientX,
+          startY: e.clientY,
+          origX,
+          origY,
+        };
+      },
+      onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+        const st = dragStateRef.current;
+        if (!st || st.target !== target) return;
+        e.stopPropagation();
+        const scale = Math.max(0.25, dragScale || 1);
+        const dx = Math.round((e.clientX - st.startX) / scale);
+        const dy = Math.round((e.clientY - st.startY) / scale);
+        const nx = Math.min(maxX, Math.max(minX, st.origX + dx));
+        const ny = Math.min(maxY, Math.max(minY, st.origY + dy));
+        if (target === 'header') {
+          onStyleDrag({ headerX: nx, headerY: ny });
+        } else if (target === 'body') {
+          onStyleDrag({ bodyX: nx, bodyY: ny });
+        } else {
+          onStyleDrag({ qrX: nx, qrY: ny });
+        }
+      },
+      onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
+        if (dragStateRef.current?.target === target) {
+          dragStateRef.current = null;
+          try {
+            (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+        }
+      },
+      onPointerCancel: () => {
+        dragStateRef.current = null;
+      },
+    };
+  };
+
+  const getOffsetStyle = (
+    target: 'header' | 'body' | 'qr',
+    base?: React.CSSProperties
+  ): React.CSSProperties | undefined => {
+    const x = target === 'header' ? styleCfg.headerX : target === 'body' ? styleCfg.bodyX : styleCfg.qrX;
+    const y = target === 'header' ? styleCfg.headerY : target === 'body' ? styleCfg.bodyY : styleCfg.qrY;
+    const hasOffset = x !== 0 || y !== 0;
+    const next: React.CSSProperties = { ...(base || {}) };
+    if (hasOffset) {
+      next.transform = `translate(${x}px, ${y}px)`;
+      next.position = next.position || 'relative';
+      next.zIndex = next.zIndex ?? (target === 'qr' ? 25 : 20);
+    }
+    if (interactiveDrag) {
+      next.cursor = 'grab';
+      next.touchAction = 'none';
+      next.outline = target === 'qr' ? '1.5px dashed rgba(14,165,233,0.85)' : '1px dashed rgba(14,165,233,0.6)';
+      next.outlineOffset = '2px';
+      next.borderRadius = next.borderRadius || '4px';
+    }
+    return Object.keys(next).length > 0 ? next : undefined;
+  };
 
   const isSheetRatio = heightPx >= 340;
   const isFrontOnly = card.cardSideMode === 'front-only';
@@ -135,6 +408,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
   const displayAddress = addressLines.join(', ');
   const displayGstin = (card.gstin || '').trim();
   const displayBackHeading = (card.backHeading || 'Our Services').trim();
+  const monogram = getBrandMonogram(displayName);
 
   const activeServices = useMemo(
     () =>
@@ -175,7 +449,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     }
     let cancelled = false;
     QRCode.toDataURL(vCardText, {
-      width: 480,
+      width: 900,
       margin: 2,
       errorCorrectionLevel: 'M',
       color: { dark: '#090d16', light: '#ffffff' },
@@ -196,14 +470,26 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     };
   }, [canBuildQr, vCardText]);
 
-  const singleLineTitlePx = (maxPx: number, availWidthPx: number) => {
+  /**
+   * Picks a balanced display title size that stays bold on short names while allowing long names
+   * to wrap smoothly to 2+ lines instead of shrinking to tiny text or showing ellipsis.
+   */
+  const fittedTitlePx = (maxPx: number, availWidthPx: number, minBasePx = 13.5) => {
+    if (lineSizes.businessNamePx !== undefined) {
+      return scalePx(lineSizes.businessNamePx);
+    }
     const len = Math.max(8, displayName.length);
-    const widthFit = availWidthPx / (len * 0.63);
-    const clamped = Math.max(12.5, Math.min(maxPx, widthFit));
-    return `${Math.round(clamped * 2) / 2}px`;
+    const widthFit = availWidthPx / (len * 0.56);
+    const clamped = Math.max(minBasePx, Math.min(maxPx, widthFit));
+    const scaled = Math.max(9.5, Math.min(44, clamped * styleCfg.titleScale));
+    return scalePx(Math.round(scaled * 2) / 2);
   };
 
-  const renderLogo = (size: number, frame: 'white' | 'subtle' | 'bare' = 'white', radius = 6) => {
+  const renderLogo = (
+    size: number,
+    frame: 'white' | 'subtle' | 'bare' | 'gold' | 'platinum' = 'white',
+    radius = 6
+  ) => {
     if (!card.showLogo) return null;
     const isDcgDefault = firm.id === 'dcg' && !card.customLogoDataUrl;
     const isAquaDefault = firm.id === 'aqua-pets' && !card.customLogoDataUrl;
@@ -220,6 +506,16 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         </div>
       );
     }
+
+    const borderStyle =
+      frame === 'gold'
+        ? '1px solid rgba(226,192,102,0.8)'
+        : frame === 'platinum'
+        ? '1px solid rgba(203,213,225,0.75)'
+        : frame === 'subtle'
+        ? `1px solid ${accentBorder}`
+        : '1px solid rgba(255,255,255,0.55)';
+
     return (
       <div
         className="shrink-0 overflow-hidden flex items-center justify-center bg-white"
@@ -227,9 +523,9 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           width: `${boxWidth}px`,
           height: `${size}px`,
           borderRadius: `${radius}px`,
-          padding: isDcgDefault ? '2.5px 4px' : isAquaDefault ? '1px' : '2.5px',
-          border: frame === 'subtle' ? `1px solid ${accentBorder}` : '1px solid rgba(255,255,255,0.45)',
-          boxShadow: '0 2px 6px rgba(15,23,42,0.1)',
+          padding: isDcgDefault ? '2.5px 4px' : isAquaDefault ? '1.5px' : '3px',
+          border: borderStyle,
+          boxShadow: '0 3px 10px rgba(15,23,42,0.14)',
         }}
       >
         <CardImg src={logoSrc} alt={`${displayName} logo`} className="w-full h-full object-contain block" />
@@ -246,130 +542,225 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     fallbackStyle?: React.CSSProperties;
   }) => {
     if (isDcgCustomTitle) {
+      const baseWordmarkPx =
+        lineSizes.businessNamePx !== undefined
+          ? lineSizes.businessNamePx
+          : Math.round(opts.wordmarkHeightPx * styleCfg.titleScale * 10) / 10;
       return (
         <DcgWordmark
           surface={opts.surface}
-          heightPx={opts.wordmarkHeightPx}
+          heightPx={fitScale < 1 ? Math.max(8, Math.round(baseWordmarkPx * fitScale * 10) / 10) : baseWordmarkPx}
           maxWidth={opts.maxWidth || '100%'}
           align={opts.align || 'left'}
           className={opts.align === 'center' ? 'mx-auto' : opts.align === 'right' ? 'ml-auto' : ''}
         />
       );
     }
+    const resolvedStyle: React.CSSProperties | undefined = brandHex
+      ? { ...(opts.fallbackStyle || {}), color: brandHex }
+      : opts.fallbackStyle;
     return (
-      <div className={opts.fallbackClassName} style={opts.fallbackStyle}>
+      <div
+        className={`${opts.fallbackClassName} whitespace-normal break-words`}
+        style={resolvedStyle}
+      >
         {displayName}
       </div>
     );
   };
 
-  const renderQr = (size: number, border = 'light') => {
+  const renderQr = (
+    size: number,
+    border: 'light' | 'dark' | 'gold' | 'rose' | 'mint' | 'platinum' | 'bronze' = 'light',
+    caption?: string,
+    captionClassName?: string,
+    captionStyle?: React.CSSProperties
+  ) => {
     if (!qrUrl) return null;
-    return (
+    const scaledSize = Math.round(Math.max(38, Math.min(168, size * styleCfg.qrSizeScale)));
+    const borderCss =
+      border === 'gold'
+        ? '1.5px solid rgba(212,175,55,0.88)'
+        : border === 'dark'
+        ? '1.5px solid rgba(255,255,255,0.52)'
+        : border === 'rose'
+        ? '1.5px solid rgba(244,182,168,0.88)'
+        : border === 'mint'
+        ? '1.5px solid rgba(52,211,153,0.78)'
+        : border === 'platinum'
+        ? '1.5px solid rgba(226,232,240,0.82)'
+        : border === 'bronze'
+        ? '1.5px solid rgba(180,126,86,0.7)'
+        : `1.5px solid ${accentBorder}`;
+
+    const box = (
       <div
         className="bg-white shrink-0 flex items-center justify-center"
         style={{
-          width: `${size}px`,
-          height: `${size}px`,
+          width: `${scaledSize}px`,
+          height: `${scaledSize}px`,
           borderRadius: '6px',
           padding: '4px',
-          border:
-            border === 'gold'
-              ? '1.5px solid rgba(212,175,55,0.8)'
-              : border === 'dark'
-              ? '1.5px solid rgba(255,255,255,0.45)'
-              : `1.5px solid ${accentBorder}`,
-          boxShadow: '0 2px 8px rgba(15,23,42,0.12)',
+          border: borderCss,
+          boxShadow: '0 4px 12px rgba(15,23,42,0.16)',
         }}
       >
         <img
           src={qrUrl}
           alt="Save contact QR"
-          className="w-full h-full object-contain block"
+          className="w-full h-full object-contain block pointer-events-none"
           style={{ imageRendering: 'pixelated' }}
         />
+      </div>
+    );
+
+    if (caption) {
+      return (
+        <div
+          className="flex flex-col items-center shrink-0"
+          style={getOffsetStyle('qr')}
+          title={interactiveDrag ? 'Drag to reposition QR code' : undefined}
+          {...makeDragHandlers('qr')}
+        >
+          {box}
+          <span className={`${captionClassName || ''} text-center leading-tight`} style={captionStyle}>
+            {caption}
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className="shrink-0"
+        style={getOffsetStyle('qr')}
+        title={interactiveDrag ? 'Drag to reposition QR code' : undefined}
+        {...makeDragHandlers('qr')}
+      >
+        {box}
       </div>
     );
   };
 
   const renderContacts = (opts: {
-    mode: 'light' | 'dark' | 'gold';
+    mode: 'light' | 'dark' | 'gold' | 'bronze' | 'platinum' | 'terracotta';
     compact?: boolean;
     iconBg?: boolean;
   }) => {
     const { mode, compact = false, iconBg = true } = opts;
-    const isDark = mode === 'dark' || mode === 'gold';
-    const textColor = isDark ? 'text-white' : 'text-slate-800';
-    const subColor = isDark ? 'text-slate-200' : 'text-slate-700';
-    const icColor = mode === 'gold' ? '#e5c158' : isDark ? '#ffffff' : accent;
+    const isDark = mode === 'dark' || mode === 'gold' || mode === 'platinum';
+    const textColor = isDark ? 'text-white' : mode === 'bronze' ? 'text-[#2b211a]' : 'text-slate-900';
+    const subColor = isDark ? 'text-slate-200' : mode === 'bronze' ? 'text-[#4a3b31]' : 'text-slate-700';
+    const icColor =
+      mode === 'gold'
+        ? '#e8c766'
+        : mode === 'bronze'
+        ? '#8c5a3c'
+        : mode === 'terracotta'
+        ? '#b54a2a'
+        : mode === 'platinum'
+        ? '#cbd5e1'
+        : isDark
+        ? '#ffffff'
+        : accent;
     const icBgStyle: React.CSSProperties | undefined = iconBg
       ? {
           backgroundColor:
             mode === 'gold'
-              ? 'rgba(212,175,55,0.16)'
+              ? 'rgba(212,175,55,0.18)'
+              : mode === 'bronze'
+              ? 'rgba(140,90,60,0.12)'
+              : mode === 'terracotta'
+              ? 'rgba(181,74,42,0.12)'
+              : mode === 'platinum'
+              ? 'rgba(226,232,240,0.16)'
               : isDark
-              ? 'rgba(255,255,255,0.14)'
+              ? 'rgba(255,255,255,0.16)'
               : accentSoft,
+          border:
+            mode === 'gold'
+              ? '1px solid rgba(212,175,55,0.28)'
+              : isDark
+              ? '1px solid rgba(255,255,255,0.18)'
+              : `1px solid ${hexAlpha(accent, 0.14)}`,
         }
       : undefined;
-    const rowGap = compact ? (isSheetRatio ? 'space-y-[4.5px]' : 'space-y-[2.8px]') : isSheetRatio ? 'space-y-[7px]' : 'space-y-[5.5px]';
-    const fontSize = compact ? (isSheetRatio ? '12.2px' : '11.4px') : isSheetRatio ? '13.4px' : '12.5px';
+    const rowGap = compact
+      ? isSheetRatio
+        ? 'space-y-[3.8px]'
+        : 'space-y-[2.5px]'
+      : isSheetRatio
+      ? 'space-y-[6px]'
+      : 'space-y-[4.5px]';
+    const baseFontPx = compact ? (isSheetRatio ? 11.4 : 10.6) : isSheetRatio ? 12.6 : 11.6;
     const chipCls = iconBg
       ? compact
-        ? 'w-[17px] h-[17px] rounded-[4px] flex items-center justify-center shrink-0'
-        : 'w-[19px] h-[19px] rounded-[4px] flex items-center justify-center shrink-0'
-      : 'flex items-center justify-center shrink-0';
-    const iconCls = compact ? 'w-[11px] h-[11px]' : 'w-[12.5px] h-[12.5px]';
+        ? 'w-[16px] h-[16px] rounded-[4px] flex items-center justify-center shrink-0 mt-[0.5px]'
+        : 'w-[18px] h-[18px] rounded-[4px] flex items-center justify-center shrink-0 mt-[0.5px]'
+      : 'flex items-center justify-center shrink-0 mt-[1.5px]';
+    const iconCls = compact ? 'w-[10.5px] h-[10.5px]' : 'w-[11.5px] h-[11.5px]';
+
+    const resolvedIcColor = matchIcons && contactHex ? contactHex : icColor;
+    const rowStyle = (sz: string): React.CSSProperties =>
+      contactHex ? { fontSize: sz, color: contactHex } : { fontSize: sz };
 
     return (
-      <div className={rowGap} style={{ fontSize, lineHeight: '1.26' }}>
+      <div
+        data-card-zone="contacts"
+        className={rowGap}
+        style={{ lineHeight: fitTight ? '1.18' : '1.24' }}
+      >
         {(displayPhone || displayAltPhone) && (
-          <div className={`flex items-center gap-[6.5px] font-semibold ${textColor} tabular-nums min-w-0`}>
+          <div
+            className={`flex items-start gap-[6px] font-semibold ${textColor} tabular-nums min-w-0`}
+            style={rowStyle(pxPhone(baseFontPx))}
+          >
             <span className={chipCls} style={icBgStyle}>
-              <Phone className={iconCls} style={{ color: icColor }} />
+              <Phone className={iconCls} style={{ color: resolvedIcColor }} />
             </span>
-            <span className="block truncate min-w-0 flex-1">
+            <span className="block min-w-0 flex-1 whitespace-normal break-words">
               {displayPhone}
-              {displayAltPhone ? `  /  ${displayAltPhone}` : ''}
+              {displayAltPhone ? ` / ${displayAltPhone}` : ''}
             </span>
           </div>
         )}
         {displayEmail && (
-          <div className={`flex items-center gap-[6.5px] font-medium ${subColor} min-w-0`}>
+          <div
+            className={`flex items-start gap-[6px] font-medium ${subColor} min-w-0`}
+            style={rowStyle(pxEmail(baseFontPx))}
+          >
             <span className={chipCls} style={icBgStyle}>
-              <Mail className={iconCls} style={{ color: icColor }} />
+              <Mail className={iconCls} style={{ color: resolvedIcColor }} />
             </span>
-            <span className="block truncate min-w-0 flex-1">{displayEmail}</span>
+            <span className="block min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]">
+              {displayEmail}
+            </span>
           </div>
         )}
         {displayWebsite && (
-          <div className={`flex items-center gap-[6.5px] font-medium ${subColor} min-w-0`}>
+          <div
+            className={`flex items-start gap-[6px] font-medium ${subColor} min-w-0`}
+            style={rowStyle(pxWebsite(baseFontPx))}
+          >
             <span className={chipCls} style={icBgStyle}>
-              <Globe className={iconCls} style={{ color: icColor }} />
+              <Globe className={iconCls} style={{ color: resolvedIcColor }} />
             </span>
-            <span className="block truncate min-w-0 flex-1">{displayWebsite}</span>
+            <span className="block min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]">
+              {displayWebsite}
+            </span>
           </div>
         )}
         {addressLines.length > 0 && (
-          <div className={`flex items-start gap-[6.5px] font-medium ${subColor} min-w-0`}>
-            <span className={`${chipCls} mt-[1.5px]`} style={icBgStyle}>
-              <MapPin className={iconCls} style={{ color: icColor }} />
+          <div
+            className={`flex items-start gap-[6px] font-medium ${subColor} min-w-0`}
+            style={rowStyle(pxAddress(baseFontPx))}
+          >
+            <span className={chipCls} style={icBgStyle}>
+              <MapPin className={iconCls} style={{ color: resolvedIcColor }} />
             </span>
-            <div
-              className="flex flex-col overflow-hidden min-w-0 flex-1"
-              style={{
-                lineHeight: '1.24',
-                maxHeight: compact
-                  ? isSheetRatio
-                    ? '32px'
-                    : '29px'
-                  : isSheetRatio
-                  ? '36px'
-                  : '32px',
-              }}
-            >
+            <div className="flex flex-col min-w-0 flex-1" style={{ lineHeight: '1.22' }}>
               {addressLines.map((line, i) => (
-                <span key={i} className="block truncate">
+                <span key={i} className="block whitespace-normal break-words">
                   {line}
                 </span>
               ))}
@@ -380,36 +771,55 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     );
   };
 
-  /**
-   * Clean inline-wrap services strip for Front-Only mode preserving the classic compact strip height,
-   * paired seamlessly with crisp matching category icons.
-   */
-  const renderServicesInline = (tone: 'light' | 'dark' | 'gold') => {
+  const renderServicesInline = (tone: 'light' | 'dark' | 'gold' | 'bronze' | 'terracotta') => {
     if (activeServices.length === 0) return null;
     const textCls =
       tone === 'gold'
-        ? 'text-[#f3df9b]'
+        ? 'text-[#f6e5aa]'
+        : tone === 'bronze'
+        ? 'text-[#3b2c22]'
+        : tone === 'terracotta'
+        ? 'text-[#4a261b]'
         : tone === 'dark'
         ? 'text-white/95'
         : 'text-slate-800';
-    const iconColor = tone === 'gold' ? '#e5c158' : tone === 'dark' ? '#ffffff' : accent;
+    const iconColor =
+      tone === 'gold'
+        ? '#e5c158'
+        : tone === 'bronze'
+        ? '#8c5a3c'
+        : tone === 'terracotta'
+        ? '#b54a2a'
+        : tone === 'dark'
+        ? '#ffffff'
+        : accent;
+
+    const resolvedSvcIc = svcIconColor(iconColor);
 
     return (
       <div
-        className={`flex flex-wrap items-center gap-x-[10px] gap-y-[3.5px] font-semibold overflow-hidden ${textCls}`}
+        data-card-zone="services-inline"
+        className={`flex flex-wrap items-start gap-x-[8px] gap-y-[3.5px] font-semibold ${textCls}`}
         style={{
-          fontSize: isSheetRatio ? '11px' : '10.1px',
-          lineHeight: '1.28',
-          maxHeight: isSheetRatio ? '38px' : '32px',
+          fontSize: pxServices(isSheetRatio ? 10.6 : 9.6),
+          lineHeight: fitTight ? '1.18' : '1.24',
+          color: backHex || undefined,
         }}
       >
         {activeServices.map((svc, idx) => {
           const Icon = getServiceIcon(svc);
           return (
-            <span key={`${svc}-${idx}`} className="inline-flex items-center gap-[4px] whitespace-nowrap">
-              <Icon className="w-[11.5px] h-[11.5px] shrink-0" style={{ color: iconColor }} strokeWidth={2.3} />
-              <span>{svc}</span>
-            </span>
+            <div
+              key={`${svc}-${idx}`}
+              className="flex items-start gap-[3.5px] max-w-full min-w-0"
+            >
+              <Icon
+                className="w-[10.5px] h-[10.5px] shrink-0 mt-[1.5px]"
+                style={{ color: resolvedSvcIc }}
+                strokeWidth={2.3}
+              />
+              <span className="min-w-0 whitespace-normal break-words [overflow-wrap:anywhere]">{svc}</span>
+            </div>
           );
         })}
       </div>
@@ -450,81 +860,167 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
   const cardShellStyle: React.CSSProperties = {
     width: `${widthPx}px`,
     height: `${heightPx}px`,
-    fontFamily: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
+    fontFamily: activeFontCss,
+    fontKerning: 'none',
+    textRendering: 'geometricPrecision',
+    WebkitFontSmoothing: 'antialiased',
     WebkitPrintColorAdjust: 'exact',
     printColorAdjust: 'exact',
   };
 
+  const dragPropsHeader = {
+    style: getOffsetStyle('header'),
+    title: interactiveDrag ? 'Drag to reposition header' : undefined,
+    ...makeDragHandlers('header'),
+  };
+  const dragPropsBody = {
+    style: getOffsetStyle('body'),
+    title: interactiveDrag ? 'Drag to reposition details' : undefined,
+    ...makeDragHandlers('body'),
+  };
+
+  const renderProprietorHeader = (opts: {
+    nameColor: string;
+    roleColor: string;
+    baseNamePx?: number;
+    baseRolePx?: number;
+    stacked?: boolean;
+  }) => {
+    if (!displayProprietor) return null;
+    const baseName = opts.baseNamePx ?? 14.8;
+    const baseRole = opts.baseRolePx ?? 9.4;
+    const pNameColor = peopleHex || opts.nameColor;
+    const pRoleColor = peopleHex || opts.roleColor;
+    if (opts.stacked) {
+      return (
+        <div className="min-w-0">
+          <div
+            className="font-bold leading-[1.16] whitespace-normal break-words"
+            style={{ color: pNameColor, fontSize: pxProprietor(baseName) }}
+          >
+            {displayProprietor}
+          </div>
+          <div
+            className="font-bold uppercase tracking-[0.09em] mt-[1.5px] leading-[1.18] whitespace-normal break-words"
+            style={{ color: pRoleColor, fontSize: pxRole(baseRole) }}
+          >
+            <span>{displayRole}</span>
+            {displayGstin ? (
+              <span
+                style={{
+                  fontSize: pxGstin(Math.max(7.5, baseRole - 0.4)),
+                  color: contactHex || undefined,
+                }}
+              >
+                {` · GSTIN ${displayGstin}`}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+        <span
+          className="font-bold leading-[1.15] whitespace-normal break-words"
+          style={{ color: pNameColor, fontSize: pxProprietor(baseName) }}
+        >
+          {displayProprietor}
+        </span>
+        <span
+          className="font-bold uppercase tracking-[0.1em] leading-[1.15] whitespace-normal break-words"
+          style={{ color: pRoleColor, fontSize: pxRole(baseRole) }}
+        >
+          {displayRole}
+        </span>
+      </div>
+    );
+  };
+
   const renderContent = () => {
     // =========================================================================
-    // 1. CLASSIC CORPORATE (Crisp White + Solid Accent Edge + Framed Right Panel)
+    // 1. CLASSIC CORPORATE (Refreshed: Layered Edge + Specular Frame + Gallery Deck)
     // =========================================================================
     if (card.templateId === 'executive-split') {
       if (side === 'front') {
-        const rightColW = isSheetRatio ? 144 : 132;
+        const rightColW = isSheetRatio ? 142 : 132;
         const headerAvailW = showPhotos ? widthPx - (rightColW + 96) : widthPx - 114;
-        const qrSize = showPhotos ? (isSheetRatio ? 86 : 78) : isSheetRatio ? 88 : 80;
+        const qrSize = showPhotos ? (isSheetRatio ? 82 : 74) : isSheetRatio ? 86 : 78;
         return (
-          <div className="relative w-full h-full bg-white overflow-hidden flex">
-            <div className="w-[8px] h-full shrink-0" style={{ backgroundColor: accent }} />
+          <div
+            className="relative w-full h-full overflow-hidden flex"
+            style={{
+              background: `linear-gradient(155deg, #ffffff 0%, #f8fafc 68%, ${hexAlpha(accent, 0.06)} 100%)`,
+            }}
+          >
+            <div
+              className="w-[10px] h-full shrink-0 relative"
+              style={{ background: `linear-gradient(180deg, ${accentLight} 0%, ${accent} 32%, ${accentDeep} 100%)` }}
+            >
+              <div className="absolute inset-y-0 right-0 w-[1.5px] bg-white/35" />
+            </div>
 
-            <div className="flex-1 min-w-0 flex flex-col px-[16px] py-[12px]">
+            <div className="flex-1 min-w-0 flex flex-col px-[15px] py-[10px] relative">
+              <div
+                className="absolute top-0 left-0 right-0 h-[2px]"
+                style={{ background: `linear-gradient(90deg, ${accent} 0%, transparent 80%)` }}
+              />
               {/* Header */}
-              <div className="flex items-center gap-[10px] shrink-0">
-                {renderLogo(isSheetRatio ? 54 : 48, 'subtle', 8)}
+              <div className="flex items-center gap-[9px] shrink-0" {...dragPropsHeader}>
+                {renderLogo(isSheetRatio ? 50 : 45, 'subtle', 8)}
                 <div className="min-w-0 flex-1">
                   {renderBrandTitle({
                     surface: 'light-surface',
-                    wordmarkHeightPx: isSheetRatio ? 17 : 15,
+                    wordmarkHeightPx: isSheetRatio ? 16.5 : 14.5,
                     align: 'left',
-                    fallbackClassName:
-                      'font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
-                    fallbackStyle: { color: accent, fontSize: singleLineTitlePx(22, headerAvailW) },
+                    fallbackClassName: 'font-bold uppercase tracking-tight leading-[1.06]',
+                    fallbackStyle: { color: accentDeep, fontSize: fittedTitlePx(21, headerAvailW, 13.5) },
                   })}
                   {displayTagline && (
-                    <div className="text-[10.8px] text-slate-600 font-semibold mt-[3px] leading-tight truncate">
+                    <div
+                      className="text-slate-600 font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                      style={{ fontSize: pxTagline(10.2), color: brandHex || undefined }}
+                    >
                       {displayTagline}
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="h-[1px] w-full bg-slate-200 my-[6px] shrink-0" />
+              <div
+                data-card-zone="divider"
+                className="h-[1px] w-full my-[5px] shrink-0"
+                style={{ background: `linear-gradient(90deg, ${accent} 0%, ${hexAlpha(accent, 0.25)} 50%, #e2e8f0 100%)` }}
+              />
 
               {/* Proprietor + Contacts */}
-              <div className="flex items-center justify-between gap-3 flex-1 min-h-0">
-                <div className="min-w-0 flex-1 flex flex-col justify-center gap-[5px]">
-                  {displayProprietor && (
-                    <div className="min-w-0">
-                      <div className="text-[15.5px] font-bold text-slate-900 leading-tight truncate">
-                        {displayProprietor}
-                      </div>
-                      <div
-                        className="text-[10px] font-bold uppercase tracking-[0.09em] mt-[1.5px] truncate"
-                        style={{ color: accent }}
-                      >
-                        {displayRole}
-                        {displayGstin ? ` · GSTIN ${displayGstin}` : ''}
-                      </div>
+              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 flex-1 min-h-0 overflow-hidden">
+                <div className="min-w-0 flex-1 flex flex-col justify-center gap-[4px]" {...dragPropsBody}>
+                  {renderProprietorHeader({
+                    nameColor: '#0f172a',
+                    roleColor: accent,
+                    baseNamePx: 14.6,
+                    baseRolePx: 9.2,
+                    stacked: true,
+                  })}
+                  {renderContacts({ mode: 'light', compact: true })}
+                  {!displayProprietor && displayGstin && (
+                    <div className="font-mono text-slate-600 break-words" style={{ fontSize: pxGstin(8.8), color: contactHex || undefined }}>
+                      GSTIN: {displayGstin}
                     </div>
                   )}
-                  {renderContacts({ mode: 'light', compact: isFrontOnly })}
                 </div>
-                {!showPhotos && qrUrl && (
-                  <div className="flex flex-col items-center shrink-0">
-                    {renderQr(qrSize, 'light')}
-                    <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-600 mt-[4px] whitespace-nowrap">
-                      Scan Contact
-                    </span>
-                  </div>
-                )}
+                {!showPhotos &&
+                  renderQr(
+                    qrSize,
+                    'light',
+                    'Scan Contact',
+                    'text-[8.4px] font-semibold uppercase tracking-wide text-slate-600 mt-[3px]'
+                  )}
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div
-                  className="mt-[5px] pt-[5px] border-t shrink-0"
-                  style={{ borderColor: accentBorder }}
-                >
+                <div className="mt-[4px] pt-[4px] border-t shrink-0" style={{ borderColor: accentBorder }}>
                   {renderServicesInline('light')}
                 </div>
               )}
@@ -532,14 +1028,19 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
             {showPhotos && (
               <div
-                className="h-full shrink-0 flex flex-col justify-between p-[9px]"
-                style={{ width: `${rightColW}px`, backgroundColor: accentDeep }}
+                className="h-full shrink-0 flex flex-col justify-between p-[9px] relative"
+                style={{
+                  width: `${rightColW}px`,
+                  background: `linear-gradient(170deg, ${accentDeep} 0%, ${accentDark} 55%, ${accent} 100%)`,
+                }}
               >
+                <div className="absolute inset-y-0 left-0 w-[1px] bg-white/25" />
                 <div
                   className="flex-1 rounded-[6px] overflow-hidden grid gap-[2px] min-h-0"
                   style={{
                     gridTemplateColumns: hasCustomPhoto ? '1fr' : '1fr 1fr',
-                    backgroundColor: 'rgba(255,255,255,0.2)',
+                    backgroundColor: 'rgba(255,255,255,0.22)',
+                    border: '1px solid rgba(255,255,255,0.25)',
                   }}
                 >
                   {galleryPhotos.slice(0, 4).map((src, idx) => (
@@ -552,11 +1053,13 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   ))}
                 </div>
                 {qrUrl && (
-                  <div className="mt-[8px] flex flex-col items-center shrink-0">
-                    {renderQr(qrSize, 'dark')}
-                    <div className="text-[9px] font-semibold uppercase tracking-[0.09em] text-white/95 mt-[3px] whitespace-nowrap">
-                      Scan Contact
-                    </div>
+                  <div className="mt-[7px] flex flex-col items-center shrink-0">
+                    {renderQr(
+                      qrSize,
+                      'dark',
+                      'Scan Contact',
+                      'text-[8.2px] font-semibold uppercase tracking-[0.09em] text-white/95 mt-[3px]'
+                    )}
                   </div>
                 )}
               </div>
@@ -565,52 +1068,81 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         );
       }
 
-      // Back: Crisp deep corporate deck with 2-col services + icons + big QR
+      // Back: Layered corporate canvas with subtle radial depth + framed service tiles
       return (
         <div
-          className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[18px] text-white"
-          style={{ background: `linear-gradient(145deg, ${accentDeep} 0%, ${accent} 100%)` }}
+          className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[15px] text-white"
+          style={{ background: `linear-gradient(135deg, ${accentDeep} 0%, ${accentDark} 50%, ${accent} 100%)` }}
         >
-          <div className="flex items-center justify-between gap-4 pb-[9px] border-b border-white/20 shrink-0">
-            <div className="flex items-center gap-[10px] min-w-0 flex-1">
-              {renderLogo(44, 'white', 7)}
+          <svg className="absolute -right-[40px] -top-[40px] w-[190px] h-[190px] pointer-events-none" viewBox="0 0 190 190" aria-hidden="true">
+            <circle cx="95" cy="95" r="88" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+            <circle cx="95" cy="95" r="62" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+          </svg>
+          <div className="relative z-10 flex items-center justify-between gap-3 pb-[8px] border-b border-white/25 shrink-0">
+            <div className="flex items-center gap-[9px] min-w-0 flex-1">
+              {renderLogo(40, 'white', 7)}
               <div className="min-w-0 flex-1">
                 {renderBrandTitle({
                   surface: 'dark-surface',
                   wordmarkHeightPx: 14,
                   align: 'left',
-                  fallbackClassName:
-                    'font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis leading-none',
-                  fallbackStyle: { fontSize: singleLineTitlePx(17, widthPx - 165) },
+                  fallbackClassName: 'font-bold uppercase tracking-wide leading-[1.08]',
+                  fallbackStyle: { fontSize: fittedTitlePx(16.5, widthPx - 160, 12.5) },
                 })}
-                <div className="text-[10.6px] uppercase tracking-[0.13em] text-white/85 font-semibold mt-[3px] truncate">
+                <div
+                  className="uppercase tracking-[0.14em] text-white/85 font-semibold mt-[2.5px] whitespace-normal break-words"
+                  style={{ fontSize: pxBackHeading(10), color: backHex || undefined }}
+                >
                   {displayBackHeading}
                 </div>
               </div>
             </div>
-            {renderQr(isSheetRatio ? 74 : 68, 'dark')}
+            {renderQr(isSheetRatio ? 72 : 66, 'dark')}
           </div>
 
-          <div className="grid grid-cols-2 gap-x-[14px] gap-y-[10px] my-auto py-[6px] min-h-0">
-            {activeServices.map((svc, idx) => {
-              const Icon = getServiceIcon(svc);
-              return (
-                <div key={`${svc}-${idx}`} className="flex items-center gap-[8px] min-w-0">
-                  <span className="w-[23px] h-[23px] rounded-[4px] bg-white/18 flex items-center justify-center shrink-0">
-                    <Icon className="w-[13px] h-[13px] text-white" strokeWidth={2.3} />
-                  </span>
-                  <span className="text-[12.6px] font-semibold text-white leading-tight truncate min-w-0 flex-1">
-                    {svc}
-                  </span>
-                </div>
-              );
-            })}
+          <div data-card-zone="middle" className="relative z-10 flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[10px] gap-y-[7px] py-[4px]">
+              {activeServices.map((svc, idx) => {
+                const Icon = getServiceIcon(svc);
+                return (
+                  <div
+                    key={`${svc}-${idx}`}
+                    data-card-zone="services-tile"
+                    className="flex items-start gap-[7px] px-[8px] py-[6px] rounded-[5px] min-w-0"
+                    style={{
+                      backgroundColor: 'rgba(255,255,255,0.11)',
+                      border: '1px solid rgba(255,255,255,0.18)',
+                    }}
+                  >
+                    <span className="w-[20px] h-[20px] rounded-[4px] bg-white/18 flex items-center justify-center shrink-0 mt-[0.5px]">
+                      <Icon className="w-[11.5px] h-[11.5px] text-white" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.3} />
+                    </span>
+                    <span
+                      className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]"
+                      style={{ fontSize: pxServices(11.4), color: backHex || undefined }}
+                    >
+                      {svc}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-[8px] border-t border-white/20 text-[11.4px] text-white/95 shrink-0">
-            <span className="font-semibold tabular-nums shrink-0">{displayPhone || displayEmail}</span>
+          <div data-card-zone="footer" className="relative z-10 flex items-start justify-between gap-3 pt-[7px] border-t border-white/25 text-[10.8px] text-white/95 shrink-0">
+            <span
+              className="font-semibold tabular-nums whitespace-normal break-words shrink-0 max-w-[42%]"
+              style={{ fontSize: displayPhone ? pxPhone(10.6) : pxEmail(10.6), color: contactHex || undefined }}
+            >
+              {displayPhone || displayEmail}
+            </span>
             {displayAddress && (
-              <span className="truncate text-right text-white/90 min-w-0">{displayAddress}</span>
+              <span
+                className="text-right text-white/90 min-w-0 flex-1 whitespace-normal break-words leading-[1.2]"
+                style={{ fontSize: pxAddress(10.4), color: contactHex || undefined }}
+              >
+                {displayAddress}
+              </span>
             )}
           </div>
         </div>
@@ -618,78 +1150,82 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     }
 
     // =========================================================================
-    // 2. OBSIDIAN PRESTIGE (Matte Charcoal + Fine Gold Hairline Frame)
+    // 2. OBSIDIAN PRESTIGE (Refreshed: Matte Slate Glow + Double Gold Frame + Ornaments)
     // =========================================================================
     if (card.templateId === 'midnight-corporate') {
-      const gold = '#D4AF37';
+      const gold = '#DFBA4E';
+      const goldSoft = '#f5e19e';
       if (side === 'front') {
-        const logoSz = isSheetRatio ? 56 : 50;
-        const headerAvailW = widthPx - (logoSz + 72);
-        const qrSize = isSheetRatio ? 82 : 74;
+        const logoSz = isSheetRatio ? 52 : 46;
+        const headerAvailW = widthPx - (logoSz + 76);
+        const qrSize = isSheetRatio ? 78 : 70;
         return (
-          <div className="relative w-full h-full overflow-hidden text-white p-[9px]" style={{ backgroundColor: '#0C1118' }}>
+          <div
+            className="relative w-full h-full overflow-hidden text-white p-[8px]"
+            style={{ background: 'radial-gradient(circle at 82% 18%, #1e2430 0%, #0d1118 56%, #07090d 100%)' }}
+          >
             <div
-              className="w-full h-full flex flex-col px-[15px] py-[10px]"
-              style={{ border: `1px solid ${gold}`, borderRadius: '4px' }}
+              className="relative w-full h-full flex flex-col px-[14px] py-[9px]"
+              style={{
+                border: `1px solid ${gold}`,
+                borderRadius: '4px',
+                boxShadow: 'inset 0 0 0 2px #0d1118, inset 0 0 0 2.6px rgba(223,186,78,0.38)',
+              }}
             >
-              {/* Full-width top header (Logo + Single-Line Title + Tagline) */}
-              <div className="flex items-center gap-[11px] shrink-0">
-                {renderLogo(logoSz, 'white', 8)}
+              {/* Gold Corner Diamonds */}
+              <span className="w-[5px] h-[5px] rotate-45 absolute -top-[3px] -left-[3px]" style={{ backgroundColor: gold }} />
+              <span className="w-[5px] h-[5px] rotate-45 absolute -top-[3px] -right-[3px]" style={{ backgroundColor: gold }} />
+              <span className="w-[5px] h-[5px] rotate-45 absolute -bottom-[3px] -left-[3px]" style={{ backgroundColor: gold }} />
+              <span className="w-[5px] h-[5px] rotate-45 absolute -bottom-[3px] -right-[3px]" style={{ backgroundColor: gold }} />
+
+              <div className="flex items-center gap-[10px] shrink-0" {...dragPropsHeader}>
+                {renderLogo(logoSz, 'gold', 8)}
                 <div className="min-w-0 flex-1">
                   {renderBrandTitle({
                     surface: 'dark-surface',
-                    wordmarkHeightPx: isSheetRatio ? 17 : 15,
+                    wordmarkHeightPx: isSheetRatio ? 16.5 : 14.5,
                     align: 'left',
-                    fallbackClassName:
-                      'font-bold uppercase tracking-[0.04em] leading-none whitespace-nowrap overflow-hidden text-ellipsis',
-                    fallbackStyle: { fontSize: singleLineTitlePx(22.5, headerAvailW), color: '#ffffff' },
+                    fallbackClassName: 'font-bold uppercase tracking-[0.04em] leading-[1.06]',
+                    fallbackStyle: { fontSize: fittedTitlePx(21, headerAvailW, 13.5), color: '#ffffff' },
                   })}
                   {displayTagline && (
-                    <div className="text-[10.8px] font-semibold mt-[3.5px] truncate leading-tight" style={{ color: '#e5c158' }}>
+                    <div
+                      className="font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                      style={{ color: brandHex || goldSoft, fontSize: pxTagline(10.2) }}
+                    >
                       {displayTagline}
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="w-full h-[1px] my-[5px] shrink-0" style={{ background: `linear-gradient(90deg, ${gold} 0%, rgba(212,175,55,0.22) 100%)` }} />
+              <div data-card-zone="divider" className="flex items-center gap-2 my-[5px] shrink-0">
+                <div className="flex-1 h-[1px]" style={{ background: `linear-gradient(90deg, ${gold} 0%, rgba(223,186,78,0.2) 100%)` }} />
+                <span className="w-[5px] h-[5px] rotate-45 shrink-0" style={{ backgroundColor: gold }} />
+              </div>
 
-              {/* Left: Proprietor + Contacts | Right: Dedicated High-Contrast Gold QR */}
-              <div className="flex items-center justify-between gap-3 flex-1 min-h-0">
-                <div className="min-w-0 flex-1 flex flex-col justify-center gap-[4px]">
-                  {displayProprietor && (
-                    <div className="flex items-baseline gap-2 min-w-0">
-                      <span className="text-[15.2px] font-bold text-white leading-tight truncate">
-                        {displayProprietor}
-                      </span>
-                      <span className="text-[9.8px] font-bold uppercase tracking-[0.11em] shrink-0" style={{ color: gold }}>
-                        {displayRole}
-                      </span>
-                    </div>
-                  )}
+              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 flex-1 min-h-0 overflow-hidden">
+                <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
+                  {renderProprietorHeader({ nameColor: '#ffffff', roleColor: gold, baseNamePx: 14.5, baseRolePx: 9.2 })}
                   {renderContacts({ mode: 'gold', compact: true })}
                   {displayGstin && (
-                    <div className="text-[9px] font-mono text-slate-300 truncate">
+                    <div className="font-mono text-slate-300 break-words" style={{ fontSize: pxGstin(8.6), color: contactHex || undefined }}>
                       GSTIN: {displayGstin}
                     </div>
                   )}
                 </div>
 
-                {qrUrl && (
-                  <div className="flex flex-col items-center shrink-0">
-                    {renderQr(qrSize, 'gold')}
-                    <span className="text-[8.8px] font-semibold uppercase tracking-[0.08em] mt-[3px] whitespace-nowrap" style={{ color: '#f3df9b' }}>
-                      Scan Contact
-                    </span>
-                  </div>
+                {renderQr(
+                  qrSize,
+                  'gold',
+                  'Scan Contact',
+                  'text-[8.2px] font-semibold uppercase tracking-[0.08em] mt-[3px]',
+                  { color: goldSoft }
                 )}
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div
-                  className="mt-[4px] pt-[4px] border-t shrink-0"
-                  style={{ borderColor: 'rgba(212,175,55,0.35)' }}
-                >
+                <div className="mt-[4px] pt-[4px] border-t shrink-0" style={{ borderColor: 'rgba(223,186,78,0.35)' }}>
                   {renderServicesInline('gold')}
                 </div>
               )}
@@ -698,15 +1234,24 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         );
       }
 
-      // Back: Matte dark gallery displaying crisp framed service photos
       return (
-        <div className="relative w-full h-full overflow-hidden text-white p-[9px]" style={{ backgroundColor: '#0C1118' }}>
+        <div
+          className="relative w-full h-full overflow-hidden text-white p-[8px]"
+          style={{ background: 'radial-gradient(circle at 20% 80%, #1d222e 0%, #0b0e14 60%, #07090d 100%)' }}
+        >
           <div
-            className="w-full h-full flex flex-col justify-between px-[16px] py-[11px]"
-            style={{ border: `1px solid ${gold}`, borderRadius: '4px' }}
+            className="w-full h-full flex flex-col justify-between px-[15px] py-[10px]"
+            style={{
+              border: `1px solid ${gold}`,
+              borderRadius: '4px',
+              boxShadow: 'inset 0 0 0 2px #0b0e14, inset 0 0 0 2.6px rgba(223,186,78,0.32)',
+            }}
           >
-            <div className="flex items-center justify-between gap-3 border-b pb-[7px] shrink-0" style={{ borderColor: 'rgba(212,175,55,0.35)' }}>
-              <div className="text-[11px] font-bold uppercase tracking-[0.15em] shrink-0" style={{ color: gold }}>
+            <div className="flex items-start justify-between gap-3 border-b pb-[6px] shrink-0" style={{ borderColor: 'rgba(223,186,78,0.38)' }}>
+              <div
+                className="font-bold uppercase tracking-[0.15em] whitespace-normal break-words"
+                style={{ color: backHex || gold, fontSize: pxBackHeading(10.5) }}
+              >
                 {displayBackHeading}
               </div>
               <div className="min-w-0 flex-1 flex justify-end">
@@ -714,36 +1259,35 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   surface: 'dark-surface',
                   wordmarkHeightPx: 13,
                   align: 'right',
-                  fallbackClassName:
-                    'font-bold uppercase tracking-wide text-white whitespace-nowrap overflow-hidden text-ellipsis text-right min-w-0',
-                  fallbackStyle: { fontSize: singleLineTitlePx(15, widthPx - 190) },
+                  fallbackClassName: 'font-bold uppercase tracking-wide text-white text-right leading-[1.08]',
+                  fallbackStyle: { fontSize: fittedTitlePx(14.5, widthPx - 190, 11.5) },
                 })}
               </div>
             </div>
 
             {showPhotos ? (
               <div
-                className="grid gap-[8px] my-[7px] flex-1 min-h-0"
+                data-card-zone="services-grid"
+                className="grid gap-[7px] my-[6px] flex-1 min-h-0 overflow-hidden"
                 style={{ gridTemplateColumns: `repeat(${Math.min(4, galleryPhotos.length)}, minmax(0, 1fr))` }}
               >
                 {galleryPhotos.slice(0, 4).map((src, idx) => {
                   const label = activeServices[idx] || firm.services[idx]?.label || '';
                   const Icon = getServiceIcon(label);
                   return (
-                    <div key={`${src}-${idx}`} className="flex flex-col gap-[5px] min-h-0 min-w-0">
+                    <div key={`${src}-${idx}`} className="flex flex-col gap-[4px] min-h-0 min-w-0 overflow-hidden">
                       <div
-                        className="flex-1 rounded-[5px] overflow-hidden min-h-0 bg-slate-900"
-                        style={{ border: '1px solid rgba(212,175,55,0.45)' }}
+                        className="flex-1 rounded-[5px] overflow-hidden min-h-[34px] bg-slate-900"
+                        style={{ border: '1px solid rgba(223,186,78,0.52)' }}
                       >
-                        <CardImg
-                          src={src}
-                          alt={label || displayName}
-                          className="w-full h-full object-cover block"
-                        />
+                        <CardImg src={src} alt={label || displayName} className="w-full h-full object-cover block" />
                       </div>
-                      <div className="flex items-center justify-center gap-[4px] min-w-0 shrink-0 px-[2px]">
-                        <Icon className="w-[11px] h-[11px] shrink-0" style={{ color: gold }} strokeWidth={2.2} />
-                        <span className="text-[10.2px] font-semibold text-white truncate">
+                      <div className="flex items-start justify-center gap-[3.5px] min-w-0 shrink-0 px-[1px]">
+                        <Icon className="w-[10.5px] h-[10.5px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(gold) }} strokeWidth={2.2} />
+                        <span
+                          className="font-semibold text-white leading-[1.15] text-center whitespace-normal break-words [overflow-wrap:anywhere]"
+                          style={{ fontSize: pxServices(9.6), color: backHex || undefined }}
+                        >
                           {label}
                         </span>
                       </div>
@@ -752,24 +1296,38 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 })}
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-x-[16px] gap-y-[10px] my-auto">
-                {activeServices.map((svc, idx) => {
-                  const Icon = getServiceIcon(svc);
-                  return (
-                    <div key={`${svc}-${idx}`} className="flex items-center gap-[8px] text-[12.6px] font-semibold text-white min-w-0">
-                      <Icon className="w-[14px] h-[14px] shrink-0" style={{ color: gold }} strokeWidth={2.2} />
-                      <span className="truncate min-w-0 flex-1">{svc}</span>
-                    </div>
-                  );
-                })}
+              <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+                <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[14px] gap-y-[8px]">
+                  {activeServices.map((svc, idx) => {
+                    const Icon = getServiceIcon(svc);
+                    return (
+                      <div
+                        key={`${svc}-${idx}`}
+                        className="flex items-start gap-[7px] font-semibold text-white min-w-0"
+                        style={{ fontSize: pxServices(12), color: backHex || undefined }}
+                      >
+                        <Icon className="w-[13px] h-[13px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(gold) }} strokeWidth={2.2} />
+                        <span className="min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere] leading-[1.18]">{svc}</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 text-[11.2px] text-slate-200 border-t pt-[7px] shrink-0" style={{ borderColor: 'rgba(212,175,55,0.35)' }}>
-              <span className="font-semibold tabular-nums shrink-0" style={{ color: '#f3df9b' }}>
+            <div data-card-zone="footer" className="flex items-start justify-between gap-2 text-[10.8px] text-slate-200 border-t pt-[6px] shrink-0" style={{ borderColor: 'rgba(223,186,78,0.38)' }}>
+              <span
+                className="font-semibold tabular-nums whitespace-normal break-words max-w-[44%]"
+                style={{ color: contactHex || goldSoft, fontSize: pxPhone(10.8) }}
+              >
                 {displayPhone}
               </span>
-              <span className="truncate min-w-0 text-right">{displayEmail}</span>
+              <span
+                className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]"
+                style={{ fontSize: pxEmail(10.8), color: contactHex || undefined }}
+              >
+                {displayEmail}
+              </span>
             </div>
           </div>
         </div>
@@ -777,93 +1335,93 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     }
 
     // =========================================================================
-    // 3. ARCHITECTURAL SPLIT (Restored Solid Brand Pillar Left + Crisp White Deck Right)
+    // 3. ARCHITECTURAL SPLIT (Refreshed: Layered Brand Pillar + Crisp Frame Deck)
     // =========================================================================
     if (card.templateId === 'photo-showcase') {
       if (side === 'front') {
-        const pillarW = isSheetRatio ? 206 : 190;
-        const qrSize = isSheetRatio ? 80 : 72;
+        const pillarW = isSheetRatio ? 204 : 186;
+        const qrSize = isSheetRatio ? 78 : 70;
         return (
-          <div className="relative w-full h-full bg-white overflow-hidden flex">
-            {/* Restored Left solid brand pillar with enlarged Logo */}
+          <div
+            className="relative w-full h-full overflow-hidden flex"
+            style={{ background: 'linear-gradient(135deg, #ffffff 0%, #f8fafc 100%)' }}
+          >
             <div
-              className="h-full shrink-0 flex flex-col items-center justify-center text-center px-[10px] py-[12px] text-white"
+              className="h-full shrink-0 flex flex-col items-center justify-center text-center px-[10px] py-[10px] text-white relative overflow-hidden"
               style={{
                 width: `${pillarW}px`,
-                background: `linear-gradient(165deg, ${accent} 0%, ${accentDeep} 100%)`,
+                background: `linear-gradient(160deg, ${accentLight} -15%, ${accent} 32%, ${accentDeep} 100%)`,
               }}
             >
-              {renderLogo(isSheetRatio ? 70 : 62, 'white', 10)}
-              <div className="w-full mt-[8px]">
-                {renderBrandTitle({
-                  surface: 'dark-surface',
-                  wordmarkHeightPx: 12.5,
-                  align: 'center',
-                  fallbackClassName:
-                    'w-full font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
-                  fallbackStyle: { fontSize: singleLineTitlePx(15.5, pillarW - 18) },
-                })}
-              </div>
-              {displayTagline && (
-                <div
-                  className="text-[10.4px] font-medium text-white/95 mt-[4px] leading-[1.26] overflow-hidden w-full"
-                  style={{ maxHeight: '29px' }}
-                >
-                  {displayTagline}
+              <div
+                className="absolute inset-[6px] rounded-[4px] pointer-events-none"
+                style={{ border: '1px solid rgba(255,255,255,0.22)' }}
+              />
+              <div className="relative z-10 flex flex-col items-center justify-center w-full" {...dragPropsHeader}>
+                {renderLogo(isSheetRatio ? 64 : 56, 'white', 10)}
+                <div className="w-full mt-[7px] px-[2px]">
+                  {renderBrandTitle({
+                    surface: 'dark-surface',
+                    wordmarkHeightPx: 12,
+                    align: 'center',
+                    fallbackClassName: 'w-full font-bold uppercase tracking-tight leading-[1.08]',
+                    fallbackStyle: { fontSize: fittedTitlePx(15, pillarW - 24, 11.5) },
+                  })}
                 </div>
-              )}
+                {displayTagline && (
+                  <div
+                    className="font-medium text-white/95 mt-[3.5px] leading-[1.2] w-full whitespace-normal break-words px-[2px]"
+                    style={{ fontSize: pxTagline(9.8), color: brandHex || undefined }}
+                  >
+                    {displayTagline}
+                  </div>
+                )}
+              </div>
               {showPhotos && !isFrontOnly && (
-                <div className="mt-[8px] w-full h-[46px] rounded-[5px] overflow-hidden border border-white/25 shrink-0">
+                <div className="relative z-10 mt-[8px] w-full h-[46px] rounded-[5px] overflow-hidden border border-white/35 shadow-sm shrink-0">
                   <CardImg src={galleryPhotos[0]} alt={displayName} className="w-full h-full object-cover block" />
                 </div>
               )}
             </div>
 
-            {/* Right crisp white contact deck with prominent QR */}
-            <div className="flex-1 min-w-0 flex flex-col justify-between px-[15px] py-[12px] bg-white">
-              <div className="min-w-0 shrink-0">
-                {displayProprietor && (
-                  <>
-                    <div className="text-[15.8px] font-bold text-slate-900 leading-tight truncate">
-                      {displayProprietor}
-                    </div>
-                    <div
-                      className="text-[10.2px] font-bold uppercase tracking-[0.11em] mt-[2px] truncate"
-                      style={{ color: accent }}
-                    >
-                      {displayRole}
-                      {displayGstin ? ` · GSTIN ${displayGstin}` : ''}
-                    </div>
-                  </>
-                )}
-                <div className="w-[42px] h-[2.5px] rounded-full mt-[5px]" style={{ backgroundColor: accent }} />
+            <div className="flex-1 min-w-0 flex flex-col justify-between px-[14px] py-[10px]">
+              <div className="min-w-0 shrink-0" {...dragPropsBody}>
+                {renderProprietorHeader({
+                  nameColor: '#0f172a',
+                  roleColor: accent,
+                  baseNamePx: 15,
+                  baseRolePx: 9.4,
+                  stacked: true,
+                })}
+                <div
+                  className="w-[46px] h-[2.5px] rounded-full mt-[4.5px]"
+                  style={{ background: `linear-gradient(90deg, ${accent} 0%, ${accentLight} 100%)` }}
+                />
               </div>
 
-              <div className="my-auto py-[4px] min-h-0 flex items-center justify-between gap-2.5">
-                <div className="min-w-0 flex-1">
+              <div data-card-zone="middle" className="my-auto py-[3px] flex-1 min-h-0 flex items-center justify-between gap-2 overflow-hidden">
+                <div className="min-w-0 flex-1" {...dragPropsBody}>
                   {renderContacts({ mode: 'light', compact: true })}
                 </div>
-                {qrUrl && (
-                  <div className="flex flex-col items-center shrink-0">
-                    {renderQr(qrSize, 'light')}
-                    <span className="text-[8.6px] font-semibold uppercase tracking-wide text-slate-600 mt-[3px] whitespace-nowrap">
-                      Scan Contact
-                    </span>
-                  </div>
+                {renderQr(
+                  qrSize,
+                  'light',
+                  'Scan Contact',
+                  'text-[8.2px] font-semibold uppercase tracking-wide text-slate-600 mt-[2.5px]'
                 )}
               </div>
 
               {isFrontOnly && activeServices.length > 0 ? (
-                <div className="pt-[5px] border-t shrink-0" style={{ borderColor: accentBorder }}>
+                <div className="pt-[4px] border-t shrink-0" style={{ borderColor: accentBorder }}>
                   {renderServicesInline('light')}
                 </div>
               ) : (
                 <div
-                  className="flex items-center justify-between pt-[6px] border-t border-slate-100 text-[10px] font-semibold uppercase tracking-[0.09em] shrink-0"
+                  className="flex items-center justify-between gap-2 pt-[5px] border-t border-slate-200/80 text-[9.5px] font-semibold uppercase tracking-[0.09em] shrink-0"
                   style={{ color: accent }}
                 >
-                  <span>{firm.shortName}</span>
-                  <span className="text-slate-500">Quality &amp; Trust</span>
+                  <span className="whitespace-normal break-words">{firm.shortName}</span>
+                  <span className="text-slate-500 whitespace-normal text-right">Quality &amp; Trust</span>
                 </div>
               )}
             </div>
@@ -871,63 +1429,82 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         );
       }
 
-      // Back: Bright studio canvas with accent top band + icon services + photo strip
       return (
         <div className="relative w-full h-full bg-white overflow-hidden flex flex-col justify-between">
           <div
-            className="h-[46px] px-[18px] flex items-center justify-between gap-3 text-white shrink-0"
-            style={{ background: `linear-gradient(90deg, ${accentDeep} 0%, ${accent} 100%)` }}
+            className="min-h-[44px] px-[16px] py-[6px] flex items-center justify-between gap-3 text-white shrink-0 relative overflow-hidden"
+            style={{ background: `linear-gradient(100deg, ${accentDeep} 0%, ${accent} 70%, ${accentLight} 130%)` }}
           >
-            <div className="flex items-center gap-[9px] min-w-0 flex-1">
-              {renderLogo(34, 'white', 6)}
+            <div className="flex items-center gap-[8px] min-w-0 flex-1">
+              {renderLogo(32, 'white', 6)}
               <div className="min-w-0 flex-1">
                 {renderBrandTitle({
                   surface: 'dark-surface',
-                  wordmarkHeightPx: 14,
+                  wordmarkHeightPx: 13.5,
                   align: 'left',
-                  fallbackClassName:
-                    'block font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis',
-                  fallbackStyle: { fontSize: singleLineTitlePx(15.5, widthPx - 185) },
+                  fallbackClassName: 'block font-bold uppercase tracking-wide leading-[1.08]',
+                  fallbackStyle: { fontSize: fittedTitlePx(15, widthPx - 185, 11.5) },
                 })}
               </div>
             </div>
-            <span className="text-[10.4px] font-bold uppercase tracking-[0.13em] text-white/95 shrink-0 whitespace-nowrap">
+            <span
+              className="font-bold uppercase tracking-[0.13em] text-white/95 shrink-0 text-right max-w-[36%] whitespace-normal break-words"
+              style={{ fontSize: pxBackHeading(10), color: backHex || undefined }}
+            >
               {displayBackHeading}
             </span>
           </div>
 
-          <div className="flex-1 min-h-0 px-[18px] py-[8px] flex items-center justify-between gap-[14px]">
-            <div className="grid grid-cols-2 gap-x-[12px] gap-y-[9px] flex-1 min-w-0">
+          <div data-card-zone="middle" className="flex-1 min-h-0 px-[16px] py-[7px] flex items-center justify-between gap-[12px] overflow-hidden">
+            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[10px] gap-y-[7px] flex-1 min-w-0">
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
-                  <div key={`${svc}-${idx}`} className="flex items-center gap-[7px] min-w-0">
+                  <div
+                    key={`${svc}-${idx}`}
+                    data-card-zone="services-tile"
+                    className="flex items-start gap-[6.5px] px-[7px] py-[5px] rounded-[5px] min-w-0"
+                    style={{ backgroundColor: accentSoft, border: `1px solid ${hexAlpha(accent, 0.14)}` }}
+                  >
                     <span
-                      className="w-[21px] h-[21px] rounded-full flex items-center justify-center shrink-0 text-white"
+                      className="w-[19px] h-[19px] rounded-full flex items-center justify-center shrink-0 text-white mt-[0.5px]"
                       style={{ backgroundColor: accent }}
                     >
-                      <Icon className="w-[11.5px] h-[11.5px]" strokeWidth={2.3} />
+                      <Icon className="w-[10.5px] h-[10.5px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.3} />
                     </span>
-                    <span className="text-[12.2px] font-semibold text-slate-800 leading-tight truncate min-w-0 flex-1">
+                    <span
+                      className="font-semibold text-slate-800 leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]"
+                      style={{ fontSize: pxServices(11.2), color: backHex || undefined }}
+                    >
                       {svc}
                     </span>
                   </div>
                 );
               })}
             </div>
-            {renderQr(isSheetRatio ? 74 : 68, 'light')}
+            {renderQr(isSheetRatio ? 72 : 66, 'light')}
           </div>
 
           {showPhotos ? (
-            renderPhotoStrip(isSheetRatio ? 70 : 62, '#ffffff')
+            renderPhotoStrip(isSheetRatio ? 68 : 60, '#ffffff')
           ) : (
             <div
-              className="px-[18px] py-[10px] flex items-center justify-between gap-3 text-[11.2px] border-t shrink-0"
+              className="px-[16px] py-[9px] flex items-start justify-between gap-3 text-[10.8px] border-t shrink-0"
               style={{ backgroundColor: accentSoft, borderColor: accentBorder }}
             >
-              <span className="font-bold tabular-nums shrink-0" style={{ color: accent }}>{displayPhone}</span>
+              <span
+                className="font-bold tabular-nums whitespace-normal break-words max-w-[40%]"
+                style={{ color: contactHex || accent, fontSize: pxPhone(10.8) }}
+              >
+                {displayPhone}
+              </span>
               {displayAddress && (
-                <span className="text-slate-700 truncate min-w-0">{displayAddress}</span>
+                <span
+                  className="text-slate-700 min-w-0 flex-1 text-right whitespace-normal break-words leading-[1.2]"
+                  style={{ fontSize: pxAddress(10.8), color: contactHex || undefined }}
+                >
+                  {displayAddress}
+                </span>
               )}
             </div>
           )}
@@ -936,200 +1513,230 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     }
 
     // =========================================================================
-    // 4. SWISS GEOMETRIC (Clean Alabaster + Crisp Diagonal Corner Accent)
+    // 4. SWISS GEOMETRIC (Refreshed: Architectural Grid + Layered Diagonal + Inner Border)
     // =========================================================================
     if (card.templateId === 'minimal-studio') {
       if (side === 'front') {
-        const logoSz = isSheetRatio ? 54 : 48;
-        const headerAvailW = widthPx - (logoSz + 106);
-        const qrSize = isSheetRatio ? 80 : 72;
+        const logoSz = isSheetRatio ? 50 : 45;
+        const headerAvailW = widthPx - (logoSz + 108);
+        const qrSize = isSheetRatio ? 78 : 70;
         return (
-          <div className="relative w-full h-full bg-[#FBFBFD] overflow-hidden flex flex-col justify-between px-[16px] py-[12px]">
-            <svg
-              className="absolute top-0 right-0 w-[104px] h-[104px] pointer-events-none"
-              viewBox="0 0 124 124"
+          <div
+            className="relative w-full h-full overflow-hidden flex flex-col justify-between px-[16px] py-[11px]"
+            style={{
+              background: 'linear-gradient(155deg, #fdfdfe 0%, #f3f6fa 100%)',
+            }}
+          >
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                backgroundImage: `radial-gradient(${hexAlpha(accent, 0.14)} 1.1px, transparent 1.1px)`,
+                backgroundSize: '20px 20px',
+              }}
               aria-hidden="true"
-            >
-              <polygon points="40,0 124,0 124,84" fill={accent} />
-              <polygon points="82,0 124,0 124,42" fill={accentDark} />
+            />
+            <svg className="absolute top-0 right-0 w-[112px] h-[112px] pointer-events-none" viewBox="0 0 124 124" aria-hidden="true">
+              <polygon points="32,0 124,0 124,92" fill={hexAlpha(accent, 0.14)} />
+              <polygon points="50,0 124,0 124,74" fill={accent} />
+              <polygon points="88,0 124,0 124,36" fill={accentDeep} />
             </svg>
 
-            <div className="relative z-10 flex items-center gap-[10px] pr-[54px] shrink-0">
+            <div className="relative z-10 flex items-center gap-[9px] pr-[58px] shrink-0" {...dragPropsHeader}>
               {renderLogo(logoSz, 'subtle', 8)}
               <div className="min-w-0 flex-1">
                 {renderBrandTitle({
                   surface: 'light-surface',
-                  wordmarkHeightPx: isSheetRatio ? 16 : 14.5,
+                  wordmarkHeightPx: isSheetRatio ? 15.5 : 14,
                   align: 'left',
-                  fallbackClassName:
-                    'font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
-                  fallbackStyle: { color: '#0f172a', fontSize: singleLineTitlePx(22, headerAvailW) },
+                  fallbackClassName: 'font-bold uppercase tracking-tight leading-[1.06]',
+                  fallbackStyle: { color: '#0f172a', fontSize: fittedTitlePx(21, headerAvailW, 13) },
                 })}
                 {displayTagline && (
-                  <div className="text-[10.8px] text-slate-600 font-semibold mt-[3px] truncate leading-tight">
+                  <div
+                    className="text-slate-600 font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                    style={{ fontSize: pxTagline(10.2), color: brandHex || undefined }}
+                  >
                     {displayTagline}
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="relative z-10 flex items-center justify-between gap-3 pt-[7px] mt-[5px] border-t border-slate-200 flex-1 min-h-0">
-              <div className="min-w-0 flex-1 flex flex-col justify-center gap-[4px]">
-                {displayProprietor && (
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <span className="text-[15.2px] font-bold text-slate-900 leading-tight truncate">
-                      {displayProprietor}
-                    </span>
-                    <span
-                      className="text-[9.8px] font-bold uppercase tracking-[0.1em] shrink-0"
-                      style={{ color: accent }}
-                    >
-                      {displayRole}
-                    </span>
-                  </div>
-                )}
+            <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 pt-[6px] mt-[5px] border-t border-slate-300/70 flex-1 min-h-0 overflow-hidden">
+              <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
+                {renderProprietorHeader({ nameColor: '#0f172a', roleColor: accent, baseNamePx: 14.6, baseRolePx: 9.2 })}
                 {renderContacts({ mode: 'light', compact: true, iconBg: false })}
                 {displayGstin && (
-                  <div className="text-[9px] font-mono text-slate-500 truncate">
+                  <div className="font-mono text-slate-600 break-words" style={{ fontSize: pxGstin(8.6), color: contactHex || undefined }}>
                     GSTIN: {displayGstin}
                   </div>
                 )}
               </div>
 
-              {qrUrl && (
-                <div className="flex flex-col items-center shrink-0">
-                  {renderQr(qrSize, 'light')}
-                  <span className="text-[8.6px] font-semibold uppercase tracking-wide text-slate-600 mt-[3px] whitespace-nowrap">
-                    Scan Contact
-                  </span>
-                </div>
+              {renderQr(
+                qrSize,
+                'light',
+                'Scan Contact',
+                'text-[8.2px] font-semibold uppercase tracking-wide text-slate-600 mt-[2.5px]'
               )}
             </div>
 
             {isFrontOnly && activeServices.length > 0 && (
-              <div
-                className="relative z-10 mt-[4px] pt-[4px] border-t shrink-0"
-                style={{ borderColor: accentBorder }}
-              >
+              <div className="relative z-10 mt-[4px] pt-[4px] border-t shrink-0" style={{ borderColor: accentBorder }}>
                 {renderServicesInline('light')}
               </div>
             )}
 
-            <div className="absolute bottom-0 left-0 right-0 h-[4px]" style={{ backgroundColor: accent }} />
+            <div
+              className="absolute bottom-0 left-0 right-0 h-[5px]"
+              style={{ background: `linear-gradient(90deg, ${accentDeep} 0%, ${accent} 55%, ${accentLight} 100%)` }}
+            />
           </div>
         );
       }
 
-      // Back: Restored centered editorial Swiss whitespace layout
       return (
-        <div className="relative w-full h-full bg-[#FBFBFD] overflow-hidden flex flex-col items-center justify-center px-[22px] py-[14px] text-center">
-          <div className="absolute top-0 left-0 right-0 h-[5px]" style={{ backgroundColor: accent }} />
-          {renderLogo(isSheetRatio ? 56 : 50, 'subtle', 8)}
-          <div className="w-full mt-[7px] flex justify-center">
-            {renderBrandTitle({
-              surface: 'light-surface',
-              wordmarkHeightPx: 15.5,
-              align: 'center',
-              fallbackClassName:
-                'w-full font-bold uppercase tracking-[0.04em] whitespace-nowrap overflow-hidden text-ellipsis',
-              fallbackStyle: { color: accent, fontSize: singleLineTitlePx(19, widthPx - 52) },
-            })}
-          </div>
-          {displayTagline && (
-            <div className="text-[11px] font-medium text-slate-600 mt-[3px] max-w-[90%] truncate">{displayTagline}</div>
-          )}
-          <div className="w-[44px] h-[2px] my-[8px] shrink-0" style={{ backgroundColor: accent }} />
-          <div className="flex flex-wrap items-center justify-center gap-x-[12px] gap-y-[5px] max-w-[95%]">
-            {activeServices.map((svc, idx) => {
-              const Icon = getServiceIcon(svc);
-              return (
-                <span key={`${svc}-${idx}`} className="inline-flex items-center gap-[4.5px] text-[12px] font-semibold text-slate-800 whitespace-nowrap">
-                  <Icon className="w-[12.5px] h-[12.5px] shrink-0" style={{ color: accent }} strokeWidth={2.2} />
-                  <span>{svc}</span>
+        <div
+          className="relative w-full h-full overflow-hidden flex flex-col items-center justify-center p-[10px] text-center"
+          style={{ background: 'linear-gradient(160deg, #ffffff 0%, #f1f5f9 100%)' }}
+        >
+          <div
+            data-card-fit-root=""
+            className="relative w-full h-full flex flex-col items-center justify-between px-[18px] py-[12px] overflow-hidden"
+            style={{ border: `1px solid ${hexAlpha(accent, 0.25)}`, borderRadius: '4px' }}
+          >
+            <div
+              className="absolute top-0 left-0 right-0 h-[4px]"
+              style={{ background: `linear-gradient(90deg, ${accentDeep} 0%, ${accent} 60%, ${accentLight} 100%)` }}
+            />
+            <div className="w-full flex flex-col items-center shrink-0">
+              {renderLogo(isSheetRatio ? 48 : 42, 'subtle', 8)}
+              <div className="w-full mt-[5px] flex justify-center">
+                {renderBrandTitle({
+                  surface: 'light-surface',
+                  wordmarkHeightPx: 14.5,
+                  align: 'center',
+                  fallbackClassName: 'w-full font-bold uppercase tracking-[0.04em] leading-[1.08]',
+                  fallbackStyle: { color: accentDeep, fontSize: fittedTitlePx(18, widthPx - 64, 12.5) },
+                })}
+              </div>
+              {displayTagline && (
+                <div
+                  className="font-medium text-slate-600 mt-[2px] max-w-[94%] whitespace-normal break-words leading-[1.18]"
+                  style={{ fontSize: pxTagline(10.4), color: brandHex || undefined }}
+                >
+                  {displayTagline}
+                </div>
+              )}
+              <div data-card-zone="divider" className="w-[46px] h-[2px] my-[5px] shrink-0" style={{ backgroundColor: accent }} />
+            </div>
+
+            <div data-card-zone="middle" className="flex-1 min-h-0 w-full flex flex-col items-center justify-center overflow-hidden">
+              <div
+                data-card-zone="services-inline"
+                className="flex flex-wrap items-start justify-center gap-x-[10px] gap-y-[4px] max-w-[98%]"
+                style={{ lineHeight: fitTight ? '1.16' : '1.22' }}
+              >
+                {activeServices.map((svc, idx) => {
+                  const Icon = getServiceIcon(svc);
+                  return (
+                    <div
+                      key={`${svc}-${idx}`}
+                      className="flex items-start gap-[4px] font-semibold text-slate-800 whitespace-normal break-words min-w-0 max-w-full"
+                      style={{ fontSize: pxServices(11), color: backHex || undefined }}
+                    >
+                      <Icon className="w-[11.5px] h-[11.5px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(accent) }} strokeWidth={2.2} />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{svc}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div data-card-zone="footer" className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 pt-[5px] text-[10.8px] font-mono font-bold text-slate-900 tabular-nums shrink-0 max-w-full">
+              <span style={{ fontSize: pxPhone(10.8), color: contactHex || undefined }}>{displayPhone}</span>
+              {displayEmail && <span className="text-slate-300">|</span>}
+              {displayEmail && (
+                <span
+                  className="font-sans font-medium text-slate-700 whitespace-normal break-words [overflow-wrap:anywhere]"
+                  style={{ fontSize: pxEmail(10.8), color: contactHex || undefined }}
+                >
+                  {displayEmail}
                 </span>
-              );
-            })}
+              )}
+            </div>
+            <div
+              className="absolute bottom-0 left-0 right-0 h-[4px]"
+              style={{ background: `linear-gradient(90deg, ${accentDeep} 0%, ${accent} 60%, ${accentLight} 100%)` }}
+            />
           </div>
-          <div className="flex items-center justify-center gap-3 mt-[9px] text-[11.8px] font-mono font-bold text-slate-900 tabular-nums shrink-0 max-w-full">
-            <span className="shrink-0">{displayPhone}</span>
-            {displayEmail && <span className="text-slate-300">|</span>}
-            {displayEmail && <span className="font-sans font-medium text-slate-700 truncate">{displayEmail}</span>}
-          </div>
-          <div className="absolute bottom-0 left-0 right-0 h-[5px]" style={{ backgroundColor: accent }} />
         </div>
       );
     }
 
     // =========================================================================
-    // 5. MODERN PHOTO STRIP (Bright Unobstructed Text Deck + Bottom Photo Strip)
+    // 5. MODERN PHOTO STRIP (Refreshed: Tinted Header Band + Framed Photo Row)
     // =========================================================================
     if (card.templateId === 'architectural-banner') {
       if (side === 'front') {
-        const stripH = showPhotos ? (isFrontOnly ? (isSheetRatio ? 54 : 40) : isSheetRatio ? 80 : 66) : 0;
-        const logoSz = isSheetRatio ? 52 : 46;
+        const stripH = showPhotos ? (isFrontOnly ? (isSheetRatio ? 52 : 38) : isSheetRatio ? 78 : 64) : 0;
+        const logoSz = isSheetRatio ? 48 : 44;
         const headerAvailW = widthPx - (logoSz + 68);
-        const qrSize = isFrontOnly && showPhotos ? (isSheetRatio ? 74 : 64) : isSheetRatio ? 78 : 70;
+        const qrSize = isFrontOnly && showPhotos ? (isSheetRatio ? 72 : 62) : isSheetRatio ? 76 : 68;
         return (
           <div className="relative w-full h-full bg-white overflow-hidden flex flex-col justify-between">
-            <div className="h-[4px] w-full shrink-0" style={{ backgroundColor: accent }} />
+            <div
+              className="h-[5px] w-full shrink-0"
+              style={{ background: `linear-gradient(90deg, ${accentDeep} 0%, ${accent} 55%, ${accentLight} 100%)` }}
+            />
 
-            <div className="flex-1 min-h-0 px-[16px] py-[8px] flex flex-col justify-between">
-              {/* Unobstructed full-width Header with larger Logo + Title */}
-              <div className="flex items-center gap-[10px] shrink-0">
+            <div className="flex-1 min-h-0 px-[15px] py-[7px] flex flex-col justify-between">
+              <div
+                className="flex items-center gap-[9px] shrink-0 pb-[5px] border-b"
+                {...dragPropsHeader}
+                style={{ borderColor: hexAlpha(accent, 0.16), ...dragPropsHeader.style }}
+              >
                 {renderLogo(logoSz, 'subtle', 8)}
                 <div className="min-w-0 flex-1">
                   {renderBrandTitle({
                     surface: 'light-surface',
-                    wordmarkHeightPx: isSheetRatio ? 17 : 15,
+                    wordmarkHeightPx: isSheetRatio ? 16 : 14,
                     align: 'left',
-                    fallbackClassName:
-                      'font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
-                    fallbackStyle: { color: accent, fontSize: singleLineTitlePx(22, headerAvailW) },
+                    fallbackClassName: 'font-bold uppercase tracking-tight leading-[1.06]',
+                    fallbackStyle: { color: accentDeep, fontSize: fittedTitlePx(21, headerAvailW, 13) },
                   })}
                   {displayTagline && (
-                    <div className="text-[10.6px] text-slate-600 font-semibold mt-[2.5px] truncate leading-tight">
+                    <div
+                      className="text-slate-600 font-semibold mt-[2px] leading-[1.16] whitespace-normal break-words"
+                      style={{ fontSize: pxTagline(10), color: brandHex || undefined }}
+                    >
                       {displayTagline}
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Body: Left Contacts + Proprietor | Right Dedicated Big QR */}
-              <div className="flex items-center justify-between gap-3 pt-[5px] border-t border-slate-100 flex-1 min-h-0">
-                <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]">
-                  {displayProprietor && (
-                    <div className="flex items-baseline gap-2 min-w-0">
-                      <span className="text-[15px] font-bold text-slate-900 leading-tight truncate">
-                        {displayProprietor}
-                      </span>
-                      <span
-                        className="text-[9.8px] font-bold uppercase tracking-[0.1em] shrink-0"
-                        style={{ color: accent }}
-                      >
-                        {displayRole}
-                      </span>
-                    </div>
-                  )}
+              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 pt-[4px] flex-1 min-h-0 overflow-hidden">
+                <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3px]" {...dragPropsBody}>
+                  {renderProprietorHeader({ nameColor: '#0f172a', roleColor: accent, baseNamePx: 14.4, baseRolePx: 9 })}
                   {renderContacts({ mode: 'light', compact: true })}
                   {displayGstin && (
-                    <div className="text-[8.8px] font-mono text-slate-500 truncate">
+                    <div className="font-mono text-slate-600 break-words" style={{ fontSize: pxGstin(8.5), color: contactHex || undefined }}>
                       GSTIN: {displayGstin}
                     </div>
                   )}
                 </div>
 
-                {qrUrl && (
-                  <div className="flex flex-col items-center shrink-0">
-                    {renderQr(qrSize, 'light')}
-                    <span className="text-[8.4px] font-semibold uppercase tracking-wide text-slate-600 mt-[2.5px] whitespace-nowrap">
-                      Scan Contact
-                    </span>
-                  </div>
+                {renderQr(
+                  qrSize,
+                  'light',
+                  'Scan Contact',
+                  'text-[8.1px] font-semibold uppercase tracking-wide text-slate-600 mt-[2.5px]'
                 )}
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div className="pt-[4px] border-t shrink-0" style={{ borderColor: accentBorder }}>
+                <div className="pt-[3.5px] border-t shrink-0" style={{ borderColor: accentBorder }}>
                   {renderServicesInline('light')}
                 </div>
               )}
@@ -1137,7 +1744,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
             {showPhotos && (
               <>
-                <div className="h-[2.5px] w-full shrink-0" style={{ backgroundColor: accent }} />
+                <div
+                  className="h-[3px] w-full shrink-0"
+                  style={{ background: `linear-gradient(90deg, ${accentDeep} 0%, ${accent} 60%, ${accentLight} 100%)` }}
+                />
                 {renderPhotoStrip(stripH, '#ffffff')}
               </>
             )}
@@ -1145,14 +1755,17 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         );
       }
 
-      // Back: Crisp accent canvas with structured service cards
       return (
         <div
-          className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between p-[18px]"
-          style={{ background: `linear-gradient(145deg, ${accentDeep} 0%, ${accent} 100%)` }}
+          className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between p-[16px]"
+          style={{ background: `linear-gradient(135deg, ${accentDeep} 0%, ${accentDark} 48%, ${accent} 100%)` }}
         >
-          <div className="flex items-center justify-between gap-3 shrink-0">
-            <div className="text-[11.2px] font-bold uppercase tracking-[0.15em] text-white/95 shrink-0">
+          <div className="absolute inset-0 pointer-events-none" style={{ background: 'radial-gradient(circle at 86% 18%, rgba(255,255,255,0.12), transparent 46%)' }} />
+          <div className="relative z-10 flex items-start justify-between gap-3 shrink-0 pb-[6px] border-b border-white/20">
+            <div
+              className="font-bold uppercase tracking-[0.15em] text-white/95 whitespace-normal break-words"
+              style={{ fontSize: pxBackHeading(10.8), color: backHex || undefined }}
+            >
               {displayBackHeading}
             </div>
             <div className="min-w-0 flex-1 flex justify-end">
@@ -1160,113 +1773,1313 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 surface: 'dark-surface',
                 wordmarkHeightPx: 13,
                 align: 'right',
-                fallbackClassName:
-                  'font-bold uppercase tracking-wide whitespace-nowrap overflow-hidden text-ellipsis text-right min-w-0',
-                fallbackStyle: { fontSize: singleLineTitlePx(15, widthPx - 180) },
+                fallbackClassName: 'font-bold uppercase tracking-wide text-right leading-[1.08]',
+                fallbackStyle: { fontSize: fittedTitlePx(14.5, widthPx - 180, 11.5) },
               })}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-[9px] my-auto">
-            {activeServices.map((svc, idx) => {
-              const Icon = getServiceIcon(svc);
-              return (
-                <div
-                  key={`${svc}-${idx}`}
-                  className="flex items-center gap-[8px] px-[10px] py-[9px] rounded-[6px] min-w-0"
-                  style={{ backgroundColor: 'rgba(255,255,255,0.14)', border: '1px solid rgba(255,255,255,0.2)' }}
-                >
-                  <Icon className="w-[15px] h-[15px] text-white shrink-0" strokeWidth={2.3} />
-                  <span className="text-[12.4px] font-semibold text-white leading-tight truncate min-w-0 flex-1">
-                    {svc}
-                  </span>
-                </div>
-              );
-            })}
+          <div data-card-zone="middle" className="relative z-10 flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-[8px] py-[3px]">
+              {activeServices.map((svc, idx) => {
+                const Icon = getServiceIcon(svc);
+                return (
+                  <div
+                    key={`${svc}-${idx}`}
+                    data-card-zone="services-tile"
+                    className="flex items-start gap-[7px] px-[9px] py-[8px] rounded-[6px] min-w-0"
+                    style={{
+                      background: 'linear-gradient(145deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.08) 100%)',
+                      border: '1px solid rgba(255,255,255,0.22)',
+                    }}
+                  >
+                    <Icon className="w-[14px] h-[14px] text-white shrink-0 mt-[1px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.3} />
+                    <span
+                      className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]"
+                      style={{ fontSize: pxServices(11.6), color: backHex || undefined }}
+                    >
+                      {svc}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-[8px] border-t border-white/20 text-[11.2px] text-white/95 shrink-0">
+          <div data-card-zone="footer" className="relative z-10 flex items-start justify-between gap-3 pt-[7px] border-t border-white/25 text-[10.8px] text-white/95 shrink-0">
             {displayAddress && (
-              <span className="truncate min-w-0">{displayAddress}</span>
+              <span
+                className="min-w-0 flex-1 whitespace-normal break-words leading-[1.2]"
+                style={{ fontSize: pxAddress(10.8), color: contactHex || undefined }}
+              >
+                {displayAddress}
+              </span>
             )}
-            <span className="font-mono font-bold shrink-0 tabular-nums">{displayPhone}</span>
+            <span className="font-mono font-bold shrink-0 tabular-nums" style={{ fontSize: pxPhone(10.8), color: contactHex || undefined }}>
+              {displayPhone}
+            </span>
           </div>
         </div>
       );
     }
 
     // =========================================================================
-    // 6. DEEP CORPORATE WAVE (Rich Navy Slate + Smooth Accent Wave)
+    // 7–12. STYLISH GRADIENTS (Refreshed: Deeper Mesh + Inner Frame + Full Back Glow)
+    // =========================================================================
+    const gradientSpecs: Record<
+      string,
+      {
+        bgFront: string;
+        bgBack: string;
+        isLightFront: boolean;
+        isLightBack: boolean;
+        highlight: string;
+        borderColor: string;
+        qrBorder: 'light' | 'dark' | 'gold' | 'rose' | 'mint';
+        glowStyle: React.CSSProperties;
+        backGlowStyle: React.CSSProperties;
+        variant: 'mesh' | 'ribbon' | 'wave' | 'pillar' | 'frame' | 'prism';
+        subtextColor: string;
+      }
+    > = {
+      'aurora-luxe': {
+        bgFront: 'linear-gradient(132deg, #070b1c 0%, #1e1345 40%, #0f4f5c 76%, #0b2c3d 100%)',
+        bgBack: 'linear-gradient(142deg, #0b1026 0%, #261858 50%, #0f4c5c 100%)',
+        isLightFront: false,
+        isLightBack: false,
+        highlight: '#7dd3fc',
+        borderColor: 'rgba(165, 180, 252, 0.4)',
+        qrBorder: 'dark',
+        glowStyle: {
+          background:
+            'radial-gradient(circle at 86% 18%, rgba(167,139,250,0.42), transparent 44%), radial-gradient(circle at 12% 88%, rgba(45,212,191,0.34), transparent 44%)',
+        },
+        backGlowStyle: {
+          background:
+            'radial-gradient(circle at 16% 16%, rgba(167,139,250,0.28), transparent 46%), radial-gradient(circle at 88% 86%, rgba(45,212,191,0.22), transparent 46%)',
+        },
+        variant: 'mesh',
+        subtextColor: '#bae6fd',
+      },
+      'sunset-ember': {
+        bgFront: 'linear-gradient(130deg, #16070d 0%, #5c1428 42%, #9a3412 78%, #d97706 100%)',
+        bgBack: 'linear-gradient(142deg, #1e0a12 0%, #731823 50%, #92400e 100%)',
+        isLightFront: false,
+        isLightBack: false,
+        highlight: '#fcd34d',
+        borderColor: 'rgba(252, 211, 77, 0.42)',
+        qrBorder: 'gold',
+        glowStyle: {
+          background:
+            'radial-gradient(circle at 88% 82%, rgba(251,146,60,0.38), transparent 46%), radial-gradient(circle at 10% 10%, rgba(244,63,94,0.28), transparent 42%)',
+        },
+        backGlowStyle: {
+          background:
+            'radial-gradient(circle at 85% 18%, rgba(252,211,77,0.24), transparent 46%), radial-gradient(circle at 14% 85%, rgba(244,63,94,0.2), transparent 46%)',
+        },
+        variant: 'ribbon',
+        subtextColor: '#fde68a',
+      },
+      'oceanic-silk': {
+        bgFront: 'linear-gradient(132deg, #051324 0%, #0b446c 48%, #0c8e9e 88%, #22d3ee 125%)',
+        bgBack: 'linear-gradient(160deg, #ffffff 0%, #f0f9ff 58%, #e0f2fe 100%)',
+        isLightFront: false,
+        isLightBack: true,
+        highlight: '#67e8f9',
+        borderColor: 'rgba(103, 232, 249, 0.4)',
+        qrBorder: 'dark',
+        glowStyle: {
+          background:
+            'radial-gradient(circle at 18% 16%, rgba(56,189,248,0.28), transparent 44%), radial-gradient(circle at 88% 86%, rgba(34,211,238,0.22), transparent 42%)',
+        },
+        backGlowStyle: {
+          background: 'radial-gradient(circle at 90% 12%, rgba(14,165,233,0.14), transparent 46%)',
+        },
+        variant: 'wave',
+        subtextColor: '#cffafe',
+      },
+      'emerald-noir': {
+        bgFront: 'linear-gradient(136deg, #040e0c 0%, #093529 48%, #046c4e 84%, #10b981 128%)',
+        bgBack: 'linear-gradient(145deg, #051310 0%, #0d3d30 52%, #065f46 100%)',
+        isLightFront: false,
+        isLightBack: false,
+        highlight: '#6ee7b7',
+        borderColor: 'rgba(110, 231, 183, 0.4)',
+        qrBorder: 'mint',
+        glowStyle: {
+          background:
+            'radial-gradient(circle at 84% 20%, rgba(52,211,153,0.34), transparent 44%), radial-gradient(circle at 10% 90%, rgba(16,185,129,0.24), transparent 40%)',
+        },
+        backGlowStyle: {
+          background: 'radial-gradient(circle at 86% 84%, rgba(52,211,153,0.24), transparent 46%)',
+        },
+        variant: 'pillar',
+        subtextColor: '#a7f3d0',
+      },
+      'rose-gold-velvet': {
+        bgFront: 'linear-gradient(134deg, #160c14 0%, #461e2d 46%, #8f4e48 84%, #c48b78 122%)',
+        bgBack: 'linear-gradient(155deg, #fffaf7 0%, #fcedea 60%, #f7ddd5 100%)',
+        isLightFront: false,
+        isLightBack: true,
+        highlight: '#f7c8bc',
+        borderColor: 'rgba(247, 200, 188, 0.48)',
+        qrBorder: 'rose',
+        glowStyle: {
+          background:
+            'radial-gradient(circle at 82% 18%, rgba(251,207,232,0.3), transparent 46%), radial-gradient(circle at 15% 86%, rgba(253,186,116,0.26), transparent 42%)',
+        },
+        backGlowStyle: {
+          background: 'radial-gradient(circle at 12% 14%, rgba(180,104,92,0.16), transparent 48%)',
+        },
+        variant: 'frame',
+        subtextColor: '#fbe0d8',
+      },
+      'frost-prism': {
+        bgFront: `linear-gradient(135deg, #ffffff 0%, ${hexAlpha(accent, 0.09)} 48%, ${hexAlpha(accent, 0.26)} 100%)`,
+        bgBack: `linear-gradient(135deg, ${accentDeep} 0%, ${accent} 56%, ${accentLight} 100%)`,
+        isLightFront: true,
+        isLightBack: false,
+        highlight: accent,
+        borderColor: accentBorder,
+        qrBorder: 'light',
+        glowStyle: {
+          background: `radial-gradient(circle at 88% 15%, ${hexAlpha(accent, 0.24)}, transparent 46%), radial-gradient(circle at 10% 90%, ${hexAlpha(accent, 0.14)}, transparent 44%)`,
+        },
+        backGlowStyle: {
+          background: 'radial-gradient(circle at 18% 18%, rgba(255,255,255,0.2), transparent 46%)',
+        },
+        variant: 'prism',
+        subtextColor: '#334155',
+      },
+    };
+
+    const gSpec = gradientSpecs[card.templateId];
+    if (gSpec) {
+      const logoSz = isSheetRatio ? 50 : 45;
+      const qrSize = isSheetRatio ? 78 : 70;
+      const headerAvailW = widthPx - (logoSz + 78);
+
+      if (side === 'front') {
+        const isDark = !gSpec.isLightFront;
+        const contactMode = card.templateId === 'sunset-ember' ? 'gold' : isDark ? 'dark' : 'light';
+        const framePad = gSpec.variant === 'frame' || gSpec.variant === 'mesh' ? 'p-[8px]' : '';
+        return (
+          <div
+            className={`relative w-full h-full overflow-hidden ${isDark ? 'text-white' : 'text-slate-900'} ${framePad}`}
+            style={{ background: gSpec.bgFront }}
+          >
+            <div className="absolute inset-0 pointer-events-none" style={gSpec.glowStyle} aria-hidden="true" />
+            <div
+              className="absolute top-0 left-0 right-0 h-[1.5px] pointer-events-none"
+              style={{
+                background: isDark
+                  ? 'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.45) 50%, transparent 100%)'
+                  : `linear-gradient(90deg, transparent 0%, ${hexAlpha(accent, 0.55)} 50%, transparent 100%)`,
+              }}
+            />
+
+            {gSpec.variant === 'wave' && (
+              <svg className="absolute bottom-0 left-0 right-0 w-full h-[94px] pointer-events-none" viewBox="0 0 504 94" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0,48 C150,8 330,86 504,20 L504,94 L0,94 Z" fill="rgba(255,255,255,0.12)" />
+                <path d="M0,64 C180,28 340,94 504,44 L504,94 L0,94 Z" fill="rgba(103,232,249,0.22)" />
+                <path d="M0,76 C190,46 350,96 504,60 L504,94 L0,94 Z" fill="rgba(255,255,255,0.1)" />
+              </svg>
+            )}
+
+            {gSpec.variant === 'ribbon' && (
+              <>
+                <div
+                  className="absolute -right-[44px] -top-[28px] w-[200px] h-[360px] pointer-events-none rotate-[22deg]"
+                  style={{ background: 'linear-gradient(180deg, rgba(252,211,77,0.24) 0%, rgba(251,146,60,0.08) 100%)' }}
+                  aria-hidden="true"
+                />
+                <div
+                  className="absolute right-[132px] -top-[28px] w-[2px] h-[360px] pointer-events-none rotate-[22deg]"
+                  style={{ backgroundColor: 'rgba(252,211,77,0.34)' }}
+                  aria-hidden="true"
+                />
+              </>
+            )}
+
+            {gSpec.variant === 'pillar' && (
+              <div
+                className="absolute left-0 top-0 bottom-0 w-[8px] pointer-events-none"
+                style={{ background: 'linear-gradient(180deg, #a7f3d0 0%, #10b981 52%, #064e3b 100%)' }}
+                aria-hidden="true"
+              >
+                <div className="absolute inset-y-0 right-0 w-[1px] bg-white/40" />
+              </div>
+            )}
+
+            {gSpec.variant === 'prism' && (
+              <svg className="absolute top-0 right-0 w-[148px] h-[148px] pointer-events-none" viewBox="0 0 148 148" aria-hidden="true">
+                <polygon points="28,0 148,0 148,120" fill={hexAlpha(accent, 0.14)} />
+                <polygon points="64,0 148,0 148,84" fill={hexAlpha(accent, 0.24)} />
+                <polygon points="100,0 148,0 148,48" fill={hexAlpha(accent, 0.36)} />
+              </svg>
+            )}
+
+            <div
+              className="relative z-10 w-full h-full flex flex-col justify-between px-[15px] py-[10px]"
+              style={
+                gSpec.variant === 'frame'
+                  ? {
+                      border: `1px solid ${gSpec.borderColor}`,
+                      borderRadius: '5px',
+                      boxShadow: 'inset 0 0 0 2px rgba(22,12,20,0.45), inset 0 0 0 2.6px rgba(247,200,188,0.28)',
+                    }
+                  : gSpec.variant === 'mesh'
+                  ? {
+                      border: `1px solid ${gSpec.borderColor}`,
+                      borderRadius: '6px',
+                      backgroundColor: 'rgba(11,16,38,0.2)',
+                    }
+                  : undefined
+              }
+            >
+              <div className="flex items-center gap-[9px] shrink-0" {...dragPropsHeader}>
+                {renderLogo(logoSz, isDark ? 'white' : 'subtle', 8)}
+                <div className="min-w-0 flex-1">
+                  {renderBrandTitle({
+                    surface: isDark ? 'dark-surface' : 'light-surface',
+                    wordmarkHeightPx: isSheetRatio ? 16 : 14,
+                    align: 'left',
+                    fallbackClassName: 'font-bold uppercase tracking-tight leading-[1.06]',
+                    fallbackStyle: {
+                      fontSize: fittedTitlePx(21, headerAvailW, 13),
+                      color: isDark ? '#ffffff' : accentDeep,
+                    },
+                  })}
+                  {displayTagline && (
+                    <div
+                      className="font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                      style={{ color: brandHex || gSpec.subtextColor, fontSize: pxTagline(10.1) }}
+                    >
+                      {displayTagline}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div
+                data-card-zone="divider"
+                className="w-full h-[1px] my-[4px] shrink-0"
+                style={{
+                  background: isDark
+                    ? `linear-gradient(90deg, ${gSpec.highlight} 0%, rgba(255,255,255,0.08) 100%)`
+                    : `linear-gradient(90deg, ${accent} 0%, rgba(15,23,42,0.06) 100%)`,
+                }}
+              />
+
+              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 flex-1 min-h-0 overflow-hidden">
+                <div
+                  className={`min-w-0 flex-1 flex flex-col justify-center gap-[3.5px] ${
+                    gSpec.variant === 'mesh' || gSpec.variant === 'prism'
+                      ? 'rounded-[6px] px-[9px] py-[6px]'
+                      : ''
+                  }`}
+                  style={getOffsetStyle(
+                    'body',
+                    gSpec.variant === 'mesh'
+                      ? {
+                          backgroundColor: 'rgba(15, 23, 42, 0.36)',
+                          border: '1px solid rgba(255,255,255,0.16)',
+                        }
+                      : gSpec.variant === 'prism'
+                      ? {
+                          backgroundColor: 'rgba(255,255,255,0.78)',
+                          border: `1px solid ${hexAlpha(accent, 0.2)}`,
+                        }
+                      : undefined
+                  )}
+                  title={interactiveDrag ? 'Drag to reposition details' : undefined}
+                  {...makeDragHandlers('body')}
+                >
+                  {renderProprietorHeader({
+                    nameColor: isDark ? '#ffffff' : '#0f172a',
+                    roleColor: gSpec.highlight,
+                    baseNamePx: 14.6,
+                    baseRolePx: 9.2,
+                  })}
+                  {renderContacts({ mode: contactMode, compact: true })}
+                  {displayGstin && (
+                    <div
+                      className={`font-mono break-words ${isDark ? 'text-white/85' : 'text-slate-600'}`}
+                      style={{ fontSize: pxGstin(8.5), color: contactHex || undefined }}
+                    >
+                      GSTIN: {displayGstin}
+                    </div>
+                  )}
+                </div>
+
+                {renderQr(
+                  qrSize,
+                  gSpec.qrBorder,
+                  'Scan Contact',
+                  'text-[8.1px] font-semibold uppercase tracking-wide mt-[2.5px]',
+                  { color: isDark ? gSpec.subtextColor : '#475569' }
+                )}
+              </div>
+
+              {isFrontOnly && activeServices.length > 0 && (
+                <div className="mt-[4px] pt-[4px] border-t shrink-0" style={{ borderColor: gSpec.borderColor }}>
+                  {renderServicesInline(
+                    card.templateId === 'sunset-ember' ? 'gold' : isDark ? 'dark' : 'light'
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      }
+
+      const isDarkBack = !gSpec.isLightBack;
+      return (
+        <div
+          className={`relative w-full h-full overflow-hidden flex flex-col justify-between ${
+            isDarkBack ? 'text-white' : 'text-slate-900'
+          } ${gSpec.variant === 'frame' || gSpec.variant === 'mesh' ? 'p-[8px]' : ''}`}
+          style={{ background: gSpec.bgBack }}
+        >
+          <div className="absolute inset-0 pointer-events-none" style={gSpec.backGlowStyle} aria-hidden="true" />
+          <div
+            className="relative z-10 w-full h-full flex flex-col justify-between px-[15px] py-[11px]"
+            style={
+              gSpec.variant === 'frame'
+                ? { border: `1px solid ${hexAlpha('#9d5a52', 0.45)}`, borderRadius: '5px' }
+                : gSpec.variant === 'mesh'
+                ? { border: `1px solid ${gSpec.borderColor}`, borderRadius: '6px' }
+                : undefined
+            }
+          >
+            <div
+              className="flex items-start justify-between gap-3 pb-[6px] border-b shrink-0"
+              style={{ borderColor: isDarkBack ? gSpec.borderColor : 'rgba(15,23,42,0.14)' }}
+            >
+              <div className="flex items-center gap-[8px] min-w-0 flex-1">
+                {renderLogo(30, isDarkBack ? 'white' : 'subtle', 6)}
+                <div
+                  className="font-bold uppercase tracking-[0.14em] whitespace-normal break-words"
+                  style={{ color: backHex || (isDarkBack ? gSpec.highlight : accent), fontSize: pxBackHeading(10.5) }}
+                >
+                  {displayBackHeading}
+                </div>
+              </div>
+              <div className="min-w-0 max-w-[52%] flex justify-end">
+                {renderBrandTitle({
+                  surface: isDarkBack ? 'dark-surface' : 'light-surface',
+                  wordmarkHeightPx: 12.5,
+                  align: 'right',
+                  fallbackClassName: 'font-bold uppercase tracking-wide text-right leading-[1.08]',
+                  fallbackStyle: {
+                    fontSize: fittedTitlePx(13.8, widthPx - 210, 11),
+                    color: isDarkBack ? '#ffffff' : '#0f172a',
+                  },
+                })}
+              </div>
+            </div>
+
+            {showPhotos && galleryPhotos.length > 0 && (card.templateId === 'aurora-luxe' || card.templateId === 'emerald-noir') ? (
+              <div
+                data-card-zone="services-grid"
+                className="grid gap-[7px] my-[5px] flex-1 min-h-0 overflow-hidden"
+                style={{ gridTemplateColumns: `repeat(${Math.min(4, galleryPhotos.length)}, minmax(0, 1fr))` }}
+              >
+                {galleryPhotos.slice(0, 4).map((src, idx) => {
+                  const label = activeServices[idx] || firm.services[idx]?.label || '';
+                  const Icon = getServiceIcon(label);
+                  return (
+                    <div key={`${src}-${idx}`} className="flex flex-col gap-[4px] min-h-0 min-w-0 overflow-hidden">
+                      <div
+                        className="flex-1 rounded-[5px] overflow-hidden min-h-[34px]"
+                        style={{ border: `1px solid ${gSpec.borderColor}` }}
+                      >
+                        <CardImg src={src} alt={label || displayName} className="w-full h-full object-cover block" />
+                      </div>
+                      <div className="flex items-start justify-center gap-[3.5px] min-w-0 shrink-0 px-[1px]">
+                        <Icon className="w-[10px] h-[10px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(gSpec.highlight) }} strokeWidth={2.2} />
+                        <span
+                          className="font-semibold text-white text-center leading-[1.15] whitespace-normal break-words [overflow-wrap:anywhere]"
+                          style={{ fontSize: pxServices(9.4), color: backHex || undefined }}
+                        >
+                          {label}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div data-card-zone="middle" className="flex items-center justify-between gap-[10px] my-auto flex-1 min-h-0 py-[4px] overflow-hidden">
+                <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[9px] gap-y-[7px] flex-1 min-w-0">
+                  {activeServices.map((svc, idx) => {
+                    const Icon = getServiceIcon(svc);
+                    return (
+                      <div
+                        key={`${svc}-${idx}`}
+                        data-card-zone="services-tile"
+                        className="flex items-start gap-[6.5px] px-[7px] py-[5.5px] rounded-[5px] min-w-0"
+                        style={{
+                          backgroundColor: isDarkBack ? 'rgba(255,255,255,0.11)' : hexAlpha(accent, 0.06),
+                          border: isDarkBack
+                            ? '1px solid rgba(255,255,255,0.16)'
+                            : `1px solid ${hexAlpha(accent, 0.16)}`,
+                        }}
+                      >
+                        <Icon
+                          className="w-[12.5px] h-[12.5px] shrink-0 mt-[1px]"
+                          style={{ color: svcIconColor(isDarkBack ? gSpec.highlight : accent) }}
+                          strokeWidth={2.2}
+                        />
+                        <span
+                          className={`font-semibold leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere] ${
+                            isDarkBack ? 'text-white' : 'text-slate-800'
+                          }`}
+                          style={{ fontSize: pxServices(11), color: backHex || undefined }}
+                        >
+                          {svc}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {renderQr(isSheetRatio ? 70 : 64, isDarkBack ? gSpec.qrBorder : 'light')}
+              </div>
+            )}
+
+            <div
+              data-card-zone="footer"
+              className="flex items-start justify-between gap-3 pt-[6px] border-t text-[10.4px] shrink-0"
+              style={{
+                borderColor: isDarkBack ? gSpec.borderColor : 'rgba(15,23,42,0.14)',
+                color: isDarkBack ? gSpec.subtextColor : '#334155',
+              }}
+            >
+              <span className="font-mono font-bold tabular-nums shrink-0 max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>
+                {displayPhone}
+              </span>
+              <span
+                className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]"
+                style={{ fontSize: displayEmail ? pxEmail(10.2) : pxAddress(10.2), color: contactHex || undefined }}
+              >
+                {displayEmail || displayAddress}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 13. CHAMPAGNE NOIR (NEW LUXURY: Double Bevel Gold Crest & Velvet Obsidian)
+    // =========================================================================
+    if (card.templateId === 'champagne-noir') {
+      const champ = '#E4C782';
+      const champDim = 'rgba(228,199,130,0.42)';
+      if (side === 'front') {
+        const logoSz = isSheetRatio ? 50 : 45;
+        const qrSize = isSheetRatio ? 76 : 68;
+        return (
+          <div
+            className="relative w-full h-full overflow-hidden text-white p-[9px]"
+            style={{
+              background: 'radial-gradient(circle at 50% 0%, #241f18 0%, #100e0d 55%, #080707 100%)',
+            }}
+          >
+            <div
+              className="relative w-full h-full flex flex-col justify-between px-[16px] py-[10px]"
+              style={{
+                border: `1.2px solid ${champ}`,
+                borderRadius: '3px',
+                boxShadow: 'inset 0 0 0 3px #0c0b0a, inset 0 0 0 3.7px rgba(228,199,130,0.35)',
+              }}
+            >
+              {/* Header with crest diamond ornament */}
+              <div className="flex flex-col items-center text-center shrink-0" {...dragPropsHeader}>
+                <div className="flex items-center justify-center gap-2.5 w-full">
+                  <span className="flex-1 h-[1px]" style={{ background: `linear-gradient(90deg, transparent, ${champ})` }} />
+                  {card.showLogo ? (
+                    renderLogo(logoSz - 8, 'gold', 6)
+                  ) : (
+                    <span className="w-[10px] h-[10px] rotate-45 border" style={{ borderColor: champ }} />
+                  )}
+                  <span className="flex-1 h-[1px]" style={{ background: `linear-gradient(90deg, ${champ}, transparent)` }} />
+                </div>
+                <div className="mt-[4px] w-full px-2">
+                  {renderBrandTitle({
+                    surface: 'dark-surface',
+                    wordmarkHeightPx: isSheetRatio ? 14.5 : 13,
+                    align: 'center',
+                    fallbackClassName: 'font-bold uppercase tracking-[0.12em] leading-[1.08]',
+                    fallbackStyle: { fontSize: fittedTitlePx(18.5, widthPx - 76, 12), color: champ },
+                  })}
+                </div>
+                {displayTagline && (
+                  <div
+                    className="text-stone-300 font-medium mt-[2px] leading-[1.15] whitespace-normal break-words max-w-[92%]"
+                    style={{ fontSize: pxTagline(9.4), color: brandHex || undefined }}
+                  >
+                    {displayTagline}
+                  </div>
+                )}
+              </div>
+
+              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 flex-1 min-h-0 mt-[4px] overflow-hidden">
+                <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3px]" {...dragPropsBody}>
+                  {renderProprietorHeader({ nameColor: '#ffffff', roleColor: champ, baseNamePx: 14, baseRolePx: 8.8 })}
+                  {renderContacts({ mode: 'gold', compact: true })}
+                </div>
+                {renderQr(
+                  qrSize,
+                  'gold',
+                  'Save vCard',
+                  'text-[8px] font-semibold uppercase tracking-[0.12em] mt-[2.5px]',
+                  { color: champ }
+                )}
+              </div>
+
+              {isFrontOnly && activeServices.length > 0 && (
+                <div className="mt-[3px] pt-[3.5px] border-t shrink-0" style={{ borderColor: champDim }}>
+                  {renderServicesInline('gold')}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div
+          className="relative w-full h-full overflow-hidden text-white p-[9px]"
+          style={{ background: 'radial-gradient(circle at 80% 80%, #241f18 0%, #0e0c0b 60%, #070606 100%)' }}
+        >
+          <div
+            className="w-full h-full flex flex-col justify-between px-[16px] py-[11px]"
+            style={{
+              border: `1.2px solid ${champ}`,
+              borderRadius: '3px',
+              boxShadow: 'inset 0 0 0 3px #0c0b0a, inset 0 0 0 3.7px rgba(228,199,130,0.32)',
+            }}
+          >
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="flex-1 h-[1px]" style={{ backgroundColor: champDim }} />
+              <span
+                className="font-bold uppercase tracking-[0.18em] text-center whitespace-normal break-words"
+                style={{ color: backHex || champ, fontSize: pxBackHeading(10.5) }}
+              >
+                {displayBackHeading}
+              </span>
+              <span className="flex-1 h-[1px]" style={{ backgroundColor: champDim }} />
+            </div>
+
+            <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+              <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[14px] gap-y-[9px] py-[4px]">
+                {activeServices.map((svc, idx) => {
+                  const Icon = getServiceIcon(svc);
+                  return (
+                    <div
+                      key={`${svc}-${idx}`}
+                      className="flex items-start gap-[7px] pb-[4px] border-b min-w-0"
+                      style={{ borderColor: 'rgba(228,199,130,0.22)' }}
+                    >
+                      <Icon className="w-[12.5px] h-[12.5px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(champ) }} strokeWidth={2.1} />
+                      <span className="font-semibold text-stone-100 leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
+                        {svc}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t text-[10.4px] text-stone-300 shrink-0" style={{ borderColor: champDim }}>
+              <span
+                className="font-mono font-semibold tabular-nums max-w-[44%] whitespace-normal break-words"
+                style={{ color: contactHex || champ, fontSize: pxPhone(10.4) }}
+              >
+                {displayPhone}
+              </span>
+              <span
+                className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]"
+                style={{ fontSize: displayEmail ? pxEmail(10.4) : pxAddress(10.4), color: contactHex || undefined }}
+              >
+                {displayEmail || displayAddress}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 14. MARBLE ATELIER (NEW LUXURY: Ivory Stone Veining + Bronze Corner Brackets)
+    // =========================================================================
+    if (card.templateId === 'marble-atelier') {
+      const bronze = '#8C5A3C';
+      const ink = '#2A201A';
+      if (side === 'front') {
+        const logoSz = isSheetRatio ? 48 : 44;
+        const qrSize = isSheetRatio ? 76 : 68;
+        return (
+          <div
+            className="relative w-full h-full overflow-hidden flex flex-col justify-between px-[18px] py-[12px]"
+            style={{
+              background: 'linear-gradient(140deg, #fcfaf6 0%, #f5efe6 55%, #ece3d6 100%)',
+              color: ink,
+            }}
+          >
+            {/* Delicate vector marble veining */}
+            <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 504 288" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M-10,68 C90,42 150,118 262,82 C360,50 420,110 520,76" fill="none" stroke="rgba(140,90,60,0.12)" strokeWidth="2.4" />
+              <path d="M-10,206 C110,178 184,242 308,196 C400,162 456,214 520,186" fill="none" stroke="rgba(140,90,60,0.1)" strokeWidth="1.6" />
+              <path d="M120,-10 C156,64 212,92 246,298" fill="none" stroke="rgba(120,98,82,0.08)" strokeWidth="1.3" />
+              <path d="M366,-10 C342,88 388,166 432,298" fill="none" stroke="rgba(140,90,60,0.09)" strokeWidth="1.1" />
+            </svg>
+            {/* Bronze corner brackets */}
+            <span className="absolute top-[8px] left-[8px] w-[18px] h-[18px] border-t-[1.5px] border-l-[1.5px] pointer-events-none" style={{ borderColor: bronze }} />
+            <span className="absolute top-[8px] right-[8px] w-[18px] h-[18px] border-t-[1.5px] border-r-[1.5px] pointer-events-none" style={{ borderColor: bronze }} />
+            <span className="absolute bottom-[8px] left-[8px] w-[18px] h-[18px] border-b-[1.5px] border-l-[1.5px] pointer-events-none" style={{ borderColor: bronze }} />
+            <span className="absolute bottom-[8px] right-[8px] w-[18px] h-[18px] border-b-[1.5px] border-r-[1.5px] pointer-events-none" style={{ borderColor: bronze }} />
+
+            <div className="relative z-10 flex items-center gap-[10px] shrink-0" {...dragPropsHeader}>
+              {renderLogo(logoSz, 'subtle', 8)}
+              <div className="min-w-0 flex-1">
+                {renderBrandTitle({
+                  surface: 'light-surface',
+                  wordmarkHeightPx: isSheetRatio ? 16 : 14,
+                  align: 'left',
+                  fallbackClassName: 'font-bold uppercase tracking-[0.06em] leading-[1.06]',
+                  fallbackStyle: { color: ink, fontSize: fittedTitlePx(20.5, widthPx - (logoSz + 76), 12.5) },
+                })}
+                {displayTagline && (
+                  <div
+                    className="font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                    style={{ color: brandHex || bronze, fontSize: pxTagline(10) }}
+                  >
+                    {displayTagline}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div data-card-zone="divider" className="relative z-10 h-[1px] w-full my-[4px] shrink-0" style={{ background: `linear-gradient(90deg, ${bronze} 0%, rgba(140,90,60,0.16) 100%)` }} />
+
+            <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 flex-1 min-h-0 overflow-hidden">
+              <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
+                {renderProprietorHeader({ nameColor: ink, roleColor: bronze, baseNamePx: 14.6, baseRolePx: 9 })}
+                {renderContacts({ mode: 'bronze', compact: true })}
+              </div>
+              {renderQr(
+                qrSize,
+                'bronze',
+                'Scan Card',
+                'text-[8.2px] font-semibold uppercase tracking-[0.09em] mt-[2.5px]',
+                { color: bronze }
+              )}
+            </div>
+
+            {isFrontOnly && activeServices.length > 0 && (
+              <div className="relative z-10 mt-[3.5px] pt-[3.5px] border-t shrink-0" style={{ borderColor: 'rgba(140,90,60,0.28)' }}>
+                {renderServicesInline('bronze')}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      return (
+        <div
+          className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[16px]"
+          style={{ background: 'linear-gradient(155deg, #2d2119 0%, #443126 55%, #5c3f2e 100%)', color: '#fbf5ee' }}
+        >
+          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-[#e5c4a8]/30 shrink-0">
+            <span
+              className="font-bold uppercase tracking-[0.16em] text-[#efd0b4] whitespace-normal break-words"
+              style={{ fontSize: pxBackHeading(10.8), color: backHex || undefined }}
+            >
+              {displayBackHeading}
+            </span>
+            <div className="min-w-0 flex-1 flex justify-end">
+              {renderBrandTitle({
+                surface: 'dark-surface',
+                wordmarkHeightPx: 13,
+                align: 'right',
+                fallbackClassName: 'font-bold uppercase tracking-wide text-right leading-[1.08]',
+                fallbackStyle: { fontSize: fittedTitlePx(14, widthPx - 185, 11), color: '#ffffff' },
+              })}
+            </div>
+          </div>
+
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-[8px] py-[3px]">
+              {activeServices.map((svc, idx) => {
+                const Icon = getServiceIcon(svc);
+                return (
+                  <div
+                    key={`${svc}-${idx}`}
+                    data-card-zone="services-tile"
+                    className="flex items-start gap-[7px] px-[8px] py-[6.5px] rounded-[5px] min-w-0"
+                    style={{ backgroundColor: 'rgba(251,245,238,0.1)', border: '1px solid rgba(239,208,180,0.26)' }}
+                  >
+                    <Icon className="w-[13px] h-[13px] text-[#efd0b4] shrink-0 mt-[1px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.2} />
+                    <span className="font-semibold text-[#fffaf5] leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
+                      {svc}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {showPhotos ? (
+            renderPhotoStrip(isSheetRatio ? 56 : 48, '#2d2119')
+          ) : (
+            <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t border-[#e5c4a8]/30 text-[10.6px] text-[#f5e1cf] shrink-0">
+              <span className="font-mono font-semibold tabular-nums max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>{displayPhone}</span>
+              <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayAddress ? pxAddress(10.6) : pxEmail(10.6), color: contactHex || undefined }}>{displayAddress || displayEmail}</span>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 15. ROYAL SAPPHIRE (NEW LUXURY: Angled Dual-Tone Sapphire + Platinum Stripe)
+    // =========================================================================
+    if (card.templateId === 'royal-sapphire') {
+      const plat = '#DCE4F0';
+      if (side === 'front') {
+        const logoSz = isSheetRatio ? 50 : 45;
+        const qrSize = isSheetRatio ? 78 : 70;
+        return (
+          <div
+            className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between px-[16px] py-[11px]"
+            style={{ background: 'linear-gradient(128deg, #071329 0%, #0d2b5c 52%, #194582 100%)' }}
+          >
+            {/* Angled platinum-cut facet */}
+            <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 504 288" preserveAspectRatio="none" aria-hidden="true">
+              <polygon points="348,0 504,0 504,288 292,288" fill="rgba(255,255,255,0.06)" />
+              <line x1="348" y1="0" x2="292" y2="288" stroke="rgba(220,228,240,0.45)" strokeWidth="1.4" />
+              <line x1="358" y1="0" x2="302" y2="288" stroke="rgba(220,228,240,0.18)" strokeWidth="0.9" />
+            </svg>
+            <div className="absolute left-0 right-0 top-0 h-[3px]" style={{ background: 'linear-gradient(90deg, #94a3b8 0%, #ffffff 50%, #64748b 100%)' }} />
+
+            <div className="relative z-10 flex items-center gap-[10px] shrink-0" {...dragPropsHeader}>
+              {renderLogo(logoSz, 'platinum', 8)}
+              <div className="min-w-0 flex-1">
+                {renderBrandTitle({
+                  surface: 'dark-surface',
+                  wordmarkHeightPx: isSheetRatio ? 16 : 14,
+                  align: 'left',
+                  fallbackClassName: 'font-bold uppercase tracking-[0.05em] leading-[1.06]',
+                  fallbackStyle: { color: '#ffffff', fontSize: fittedTitlePx(21, widthPx - (logoSz + 76), 13) },
+                })}
+                {displayTagline && (
+                  <div
+                    className="font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                    style={{ color: brandHex || '#cbd5e1', fontSize: pxTagline(10.1) }}
+                  >
+                    {displayTagline}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 flex-1 min-h-0 mt-[5px] overflow-hidden">
+              <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
+                {renderProprietorHeader({ nameColor: '#ffffff', roleColor: plat, baseNamePx: 14.6, baseRolePx: 9.2 })}
+                {renderContacts({ mode: 'platinum', compact: true })}
+              </div>
+              {renderQr(
+                qrSize,
+                'platinum',
+                'Scan Contact',
+                'text-[8.1px] font-semibold uppercase tracking-wide mt-[2.5px]',
+                { color: plat }
+              )}
+            </div>
+
+            {isFrontOnly && activeServices.length > 0 && (
+              <div className="relative z-10 mt-[4px] pt-[4px] border-t border-white/25 shrink-0">
+                {renderServicesInline('dark')}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      return (
+        <div
+          className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between p-[16px]"
+          style={{ background: 'linear-gradient(142deg, #061024 0%, #0d2b5c 58%, #1e3a6e 100%)' }}
+        >
+          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-slate-300/30 shrink-0">
+            <span
+              className="font-bold uppercase tracking-[0.15em] text-slate-200 whitespace-normal break-words"
+              style={{ fontSize: pxBackHeading(10.8), color: backHex || undefined }}
+            >
+              {displayBackHeading}
+            </span>
+            {renderLogo(32, 'platinum', 6)}
+          </div>
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex items-center justify-between gap-3 my-[2px] py-[4px] overflow-hidden">
+            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[10px] gap-y-[7px] flex-1 min-w-0">
+              {activeServices.map((svc, idx) => {
+                const Icon = getServiceIcon(svc);
+                return (
+                  <div
+                    key={`${svc}-${idx}`}
+                    data-card-zone="services-tile"
+                    className="flex items-start gap-[7px] px-[8px] py-[6px] rounded-[5px] min-w-0"
+                    style={{ backgroundColor: 'rgba(255,255,255,0.09)', border: '1px solid rgba(220,228,240,0.22)' }}
+                  >
+                    <Icon className="w-[12.5px] h-[12.5px] text-slate-200 shrink-0 mt-[1px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.2} />
+                    <span className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.2), color: backHex || undefined }}>
+                      {svc}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            {renderQr(isSheetRatio ? 70 : 64, 'platinum')}
+          </div>
+          <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t border-slate-300/30 text-[10.5px] text-slate-200 shrink-0">
+            <span className="font-mono font-bold tabular-nums max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.5), color: contactHex || undefined }}>{displayPhone}</span>
+            <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayEmail ? pxEmail(10.5) : pxAddress(10.5), color: contactHex || undefined }}>{displayEmail || displayAddress}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 16. TERRACOTTA EDITORIAL (NEW LUXURY: Warm Linen + Burnt Sienna Split)
+    // =========================================================================
+    if (card.templateId === 'terracotta-editorial') {
+      const sienna = '#9E3E22';
+      const siennaDeep = '#6B2613';
+      if (side === 'front') {
+        const bandW = isSheetRatio ? 156 : 144;
+        const qrSize = isSheetRatio ? 74 : 66;
+        return (
+          <div
+            className="relative w-full h-full overflow-hidden flex"
+            style={{ background: 'linear-gradient(155deg, #fbf7f2 0%, #f3ebe0 100%)', color: '#2b1c15' }}
+          >
+            <div className="flex-1 min-w-0 flex flex-col justify-between px-[15px] py-[11px]">
+              <div className="flex items-center gap-[9px] shrink-0" {...dragPropsHeader}>
+                {renderLogo(isSheetRatio ? 46 : 42, 'subtle', 8)}
+                <div className="min-w-0 flex-1">
+                  {renderBrandTitle({
+                    surface: 'light-surface',
+                    wordmarkHeightPx: isSheetRatio ? 15 : 13.5,
+                    align: 'left',
+                    fallbackClassName: 'font-bold uppercase tracking-[0.04em] leading-[1.06]',
+                    fallbackStyle: { color: siennaDeep, fontSize: fittedTitlePx(19.5, widthPx - (bandW + 84), 12) },
+                  })}
+                  {displayTagline && (
+                    <div
+                      className="font-semibold mt-[2px] leading-[1.16] whitespace-normal break-words"
+                      style={{ color: brandHex || sienna, fontSize: pxTagline(9.8) }}
+                    >
+                      {displayTagline}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div data-card-zone="divider" className="h-[1px] w-full my-[4px] shrink-0" style={{ backgroundColor: 'rgba(158,62,34,0.28)' }} />
+
+              <div data-card-zone="middle" className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px] overflow-hidden" {...dragPropsBody}>
+                {renderProprietorHeader({ nameColor: '#2b1c15', roleColor: sienna, baseNamePx: 14.4, baseRolePx: 9, stacked: true })}
+                {renderContacts({ mode: 'terracotta', compact: true })}
+              </div>
+
+              {isFrontOnly && activeServices.length > 0 && (
+                <div className="mt-[4px] pt-[3.5px] border-t border-[#9e3e22]/25 shrink-0">
+                  {renderServicesInline('terracotta')}
+                </div>
+              )}
+            </div>
+
+            <div
+              className="h-full shrink-0 flex flex-col items-center justify-between p-[11px] text-white"
+              style={{
+                width: `${bandW}px`,
+                background: `linear-gradient(165deg, ${sienna} 0%, ${siennaDeep} 100%)`,
+              }}
+            >
+              <div className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#f9d8cb] text-center whitespace-normal break-words">
+                {firm.shortName}
+              </div>
+              {showPhotos ? (
+                <div className="w-full flex-1 my-[7px] rounded-[5px] overflow-hidden border border-white/25 min-h-[40px]">
+                  <CardImg src={galleryPhotos[0]} alt={displayName} className="w-full h-full object-cover block" />
+                </div>
+              ) : (
+                <div className="my-auto text-center text-[10px] font-medium text-[#fbe4da] whitespace-normal break-words">
+                  Crafted with Care
+                </div>
+              )}
+              {qrUrl &&
+                renderQr(
+                  qrSize,
+                  'dark',
+                  'Scan Contact',
+                  'text-[8px] font-semibold uppercase tracking-[0.08em] text-[#fbe4da] mt-[2.5px]'
+                )}
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div
+          className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[16px]"
+          style={{ background: `linear-gradient(145deg, ${sienna} 0%, ${siennaDeep} 100%)`, color: '#fff8f4' }}
+        >
+          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-white/25 shrink-0">
+            <span
+              className="font-bold uppercase tracking-[0.15em] text-[#fcd9cc] whitespace-normal break-words"
+              style={{ fontSize: pxBackHeading(10.8), color: backHex || undefined }}
+            >
+              {displayBackHeading}
+            </span>
+            {renderLogo(32, 'white', 6)}
+          </div>
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-[8px] py-[3px]">
+              {activeServices.map((svc, idx) => {
+                const Icon = getServiceIcon(svc);
+                return (
+                  <div
+                    key={`${svc}-${idx}`}
+                    data-card-zone="services-tile"
+                    className="flex items-start gap-[7px] px-[8px] py-[6.5px] rounded-[5px] min-w-0"
+                    style={{ backgroundColor: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.22)' }}
+                  >
+                    <Icon className="w-[13px] h-[13px] text-[#fcd9cc] shrink-0 mt-[1px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.2} />
+                    <span className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
+                      {svc}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t border-white/25 text-[10.6px] text-[#fce7df] shrink-0">
+            <span className="font-mono font-bold tabular-nums max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>{displayPhone}</span>
+            <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayAddress ? pxAddress(10.6) : pxEmail(10.6), color: contactHex || undefined }}>{displayAddress || displayEmail}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 17. CARBON PRECISION (NEW MODERN: Titanium Diagonal Weave + Sharp Accent Bar)
+    // =========================================================================
+    if (card.templateId === 'cyber-carbon') {
+      if (side === 'front') {
+        const logoSz = isSheetRatio ? 50 : 45;
+        const qrSize = isSheetRatio ? 78 : 70;
+        return (
+          <div
+            className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between px-[16px] py-[11px]"
+            style={{ backgroundColor: '#12151B' }}
+          >
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                backgroundImage:
+                  'repeating-linear-gradient(45deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 1px, transparent 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 1px, transparent 9px)',
+              }}
+              aria-hidden="true"
+            />
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{ background: `radial-gradient(circle at 90% 10%, ${hexAlpha(accent, 0.34)}, transparent 44%)` }}
+            />
+            <div
+              className="absolute left-0 top-0 bottom-0 w-[6px]"
+              style={{ background: `linear-gradient(180deg, ${accentLight} 0%, ${accent} 55%, ${accentDeep} 100%)` }}
+            />
+            <svg className="absolute bottom-0 right-0 w-[92px] h-[54px] pointer-events-none" viewBox="0 0 92 54" aria-hidden="true">
+              <polygon points="92,0 92,54 18,54" fill={hexAlpha(accent, 0.25)} />
+            </svg>
+
+            <div className="relative z-10 flex items-center gap-[10px] pl-[4px] shrink-0" {...dragPropsHeader}>
+              {renderLogo(logoSz, 'white', 7)}
+              <div className="min-w-0 flex-1">
+                {renderBrandTitle({
+                  surface: 'dark-surface',
+                  wordmarkHeightPx: isSheetRatio ? 16 : 14,
+                  align: 'left',
+                  fallbackClassName: 'font-bold uppercase tracking-[0.04em] leading-[1.06]',
+                  fallbackStyle: { color: '#ffffff', fontSize: fittedTitlePx(21, widthPx - (logoSz + 80), 13) },
+                })}
+                {displayTagline && (
+                  <div
+                    className="font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                    style={{ color: brandHex || accentLight, fontSize: pxTagline(10) }}
+                  >
+                    {displayTagline}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div data-card-zone="divider" className="relative z-10 h-[1px] ml-[4px] my-[4px] shrink-0" style={{ background: `linear-gradient(90deg, ${accentLight} 0%, rgba(255,255,255,0.12) 100%)` }} />
+
+            <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 pl-[4px] flex-1 min-h-0 overflow-hidden">
+              <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
+                {renderProprietorHeader({ nameColor: '#ffffff', roleColor: accentLight, baseNamePx: 14.6, baseRolePx: 9.2 })}
+                {renderContacts({ mode: 'dark', compact: true })}
+              </div>
+              {renderQr(
+                qrSize,
+                'dark',
+                'Scan Contact',
+                'text-[8.1px] font-semibold uppercase tracking-wide mt-[2.5px]',
+                { color: '#e2e8f0' }
+              )}
+            </div>
+
+            {isFrontOnly && activeServices.length > 0 && (
+              <div className="relative z-10 ml-[4px] mt-[3.5px] pt-[3.5px] border-t border-white/18 shrink-0">
+                {renderServicesInline('dark')}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      return (
+        <div
+          className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between p-[16px]"
+          style={{ background: `linear-gradient(135deg, #0d1016 0%, #19202b 60%, ${accentDeep} 135%)` }}
+        >
+          <div className="absolute left-0 top-0 bottom-0 w-[6px]" style={{ backgroundColor: accent }} />
+          <div className="flex items-start justify-between gap-3 pl-[4px] pb-[6px] border-b border-white/15 shrink-0">
+            <span
+              className="font-bold uppercase tracking-[0.15em] whitespace-normal break-words"
+              style={{ color: backHex || accentLight, fontSize: pxBackHeading(10.8) }}
+            >
+              {displayBackHeading}
+            </span>
+            {renderLogo(30, 'white', 6)}
+          </div>
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-[8px] pl-[4px] py-[3px]">
+              {activeServices.map((svc, idx) => {
+                const Icon = getServiceIcon(svc);
+                return (
+                  <div
+                    key={`${svc}-${idx}`}
+                    data-card-zone="services-tile"
+                    className="flex items-start gap-[7px] px-[8px] py-[6px] rounded-[5px] min-w-0"
+                    style={{ backgroundColor: 'rgba(255,255,255,0.06)', border: `1px solid ${hexAlpha(accent, 0.35)}` }}
+                  >
+                    <Icon className="w-[12.5px] h-[12.5px] shrink-0 mt-[1px]" style={{ color: svcIconColor(accentLight) }} strokeWidth={2.2} />
+                    <span className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
+                      {svc}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div data-card-zone="footer" className="flex items-start justify-between gap-2 pl-[4px] pt-[6px] border-t border-white/15 text-[10.6px] text-slate-300 shrink-0">
+            <span className="font-mono font-bold tabular-nums text-white max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>{displayPhone}</span>
+            <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayAddress ? pxAddress(10.6) : pxEmail(10.6), color: contactHex || undefined }}>{displayAddress || displayEmail}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 18. NORDIC MONOLITH (NEW MODERN: Pearl Slate + Monogram Ring Frame)
+    // =========================================================================
+    if (card.templateId === 'nordic-mono') {
+      if (side === 'front') {
+        const railW = isSheetRatio ? 112 : 104;
+        const qrSize = isSheetRatio ? 74 : 66;
+        return (
+          <div
+            className="relative w-full h-full overflow-hidden flex"
+            style={{ background: 'linear-gradient(155deg, #f8fafc 0%, #eef2f6 100%)', color: '#0f172a' }}
+          >
+            {/* Minimalist vertical rail with monogram ring */}
+            <div
+              className="h-full shrink-0 flex flex-col items-center justify-between py-[12px] px-[8px] border-r"
+              style={{
+                width: `${railW}px`,
+                backgroundColor: '#ffffff',
+                borderColor: hexAlpha(accent, 0.2),
+              }}
+            >
+              <div
+                className="w-[54px] h-[54px] rounded-full flex items-center justify-center font-bold tracking-wider"
+                style={{
+                  border: `1.8px solid ${accent}`,
+                  boxShadow: `inset 0 0 0 3px #ffffff, inset 0 0 0 4px ${hexAlpha(accent, 0.25)}`,
+                  color: accentDeep,
+                  fontSize: '15px',
+                }}
+              >
+                {card.showLogo ? renderLogo(36, 'bare', 99) : monogram}
+              </div>
+
+              {qrUrl &&
+                renderQr(
+                  Math.min(qrSize, railW - 20),
+                  'light',
+                  'Scan',
+                  'text-[7.8px] font-semibold uppercase tracking-[0.12em] text-slate-600 mt-[2px]'
+                )}
+            </div>
+
+            <div className="flex-1 min-w-0 flex flex-col justify-between px-[16px] py-[12px]">
+              <div className="min-w-0 shrink-0" {...dragPropsHeader}>
+                {renderBrandTitle({
+                  surface: 'light-surface',
+                  wordmarkHeightPx: isSheetRatio ? 15.5 : 14,
+                  align: 'left',
+                  fallbackClassName: 'font-bold uppercase tracking-[0.04em] leading-[1.08]',
+                  fallbackStyle: { color: '#0f172a', fontSize: fittedTitlePx(20.5, widthPx - (railW + 38), 12.5) },
+                })}
+                {displayTagline && (
+                  <div
+                    className="font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                    style={{ color: brandHex || accent, fontSize: pxTagline(10) }}
+                  >
+                    {displayTagline}
+                  </div>
+                )}
+              </div>
+
+              <div data-card-zone="divider" className="w-[38px] h-[2px] my-[4px] shrink-0" style={{ backgroundColor: accent }} />
+
+              <div data-card-zone="middle" className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px] overflow-hidden" {...dragPropsBody}>
+                {renderProprietorHeader({ nameColor: '#0f172a', roleColor: '#475569', baseNamePx: 14.5, baseRolePx: 9 })}
+                {renderContacts({ mode: 'light', compact: true, iconBg: false })}
+              </div>
+
+              {isFrontOnly && activeServices.length > 0 && (
+                <div className="mt-[4px] pt-[3.5px] border-t border-slate-200 shrink-0">
+                  {renderServicesInline('light')}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div
+          className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[16px]"
+          style={{ background: 'linear-gradient(155deg, #f8fafc 0%, #e9eef5 100%)', color: '#0f172a' }}
+        >
+          <div className="absolute left-0 right-0 top-0 h-[4px]" style={{ backgroundColor: accent }} />
+          <div className="flex items-center justify-between gap-3 pb-[6px] border-b border-slate-300/70 shrink-0">
+            <span
+              className="font-bold uppercase tracking-[0.16em] whitespace-normal break-words"
+              style={{ color: backHex || accent, fontSize: pxBackHeading(10.8) }}
+            >
+              {displayBackHeading}
+            </span>
+            <span
+              className="w-[30px] h-[30px] rounded-full flex items-center justify-center text-[10px] font-bold shrink-0"
+              style={{ border: `1.5px solid ${accent}`, color: accentDeep }}
+            >
+              {monogram}
+            </span>
+          </div>
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[12px] gap-y-[8px] py-[3px]">
+              {activeServices.map((svc, idx) => {
+                const Icon = getServiceIcon(svc);
+                return (
+                  <div key={`${svc}-${idx}`} className="flex items-start gap-[7px] min-w-0">
+                    <Icon className="w-[12.5px] h-[12.5px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(accent) }} strokeWidth={2.2} />
+                    <span className="font-semibold text-slate-800 leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
+                      {svc}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t border-slate-300/70 text-[10.6px] text-slate-700 shrink-0">
+            <span className="font-mono font-bold tabular-nums text-slate-900 max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>{displayPhone}</span>
+            <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayAddress ? pxAddress(10.6) : pxEmail(10.6), color: contactHex || undefined }}>{displayAddress || displayEmail}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 6. DEEP CORPORATE WAVE (Refreshed: Layered Navy Depth + Specular Wave Curves)
     // =========================================================================
     if (side === 'front') {
-      const logoSz = isSheetRatio ? 56 : 50;
-      const headerAvailW = widthPx - (logoSz + 72);
-      const qrSize = isSheetRatio ? 82 : 74;
+      const logoSz = isSheetRatio ? 50 : 46;
+      const headerAvailW = widthPx - (logoSz + 76);
+      const qrSize = isSheetRatio ? 78 : 70;
       return (
-        <div className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between px-[16px] py-[12px]" style={{ backgroundColor: '#0F172A' }}>
-          <svg
-            className="absolute bottom-0 left-0 right-0 w-full h-[80px] pointer-events-none"
-            viewBox="0 0 504 80"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <path d="M0,45 C140,10 310,76 504,22 L504,80 L0,80 Z" fill={accent} fillOpacity="0.88" />
-            <path d="M0,58 C160,26 330,84 504,40 L504,80 L0,80 Z" fill={accentLight} fillOpacity="0.24" />
+        <div
+          className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between px-[16px] py-[11px]"
+          style={{ background: 'linear-gradient(155deg, #0b1220 0%, #111c33 58%, #0f172a 100%)' }}
+        >
+          <svg className="absolute bottom-0 left-0 right-0 w-full h-[88px] pointer-events-none" viewBox="0 0 504 88" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M0,44 C140,8 310,78 504,20 L504,88 L0,88 Z" fill={accent} fillOpacity="0.92" />
+            <path d="M0,58 C160,26 330,86 504,38 L504,88 L0,88 Z" fill={accentLight} fillOpacity="0.28" />
+            <path d="M0,44 C140,8 310,78 504,20" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
           </svg>
+          <div
+            className="absolute top-0 left-0 right-0 h-[2px]"
+            style={{ background: `linear-gradient(90deg, ${accentLight} 0%, transparent 75%)` }}
+          />
 
-          {/* Unobstructed full-width Header with larger Logo + Title */}
-          <div className="relative z-10 flex items-center gap-[11px] shrink-0">
+          <div className="relative z-10 flex items-center gap-[10px] shrink-0" {...dragPropsHeader}>
             {renderLogo(logoSz, 'white', 8)}
             <div className="min-w-0 flex-1">
               {renderBrandTitle({
                 surface: 'dark-surface',
-                wordmarkHeightPx: isSheetRatio ? 17 : 15,
+                wordmarkHeightPx: isSheetRatio ? 16 : 14.5,
                 align: 'left',
-                fallbackClassName:
-                  'font-bold uppercase tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis',
-                fallbackStyle: { fontSize: singleLineTitlePx(22.5, headerAvailW) },
+                fallbackClassName: 'font-bold uppercase tracking-tight leading-[1.06]',
+                fallbackStyle: { fontSize: fittedTitlePx(21, headerAvailW, 13) },
               })}
               {displayTagline && (
-                <div className="text-[10.8px] text-slate-200 font-semibold mt-[3.5px] truncate leading-tight">
+                <div
+                  className="text-slate-200 font-semibold mt-[2.5px] leading-[1.18] whitespace-normal break-words"
+                  style={{ fontSize: pxTagline(10.2), color: brandHex || undefined }}
+                >
                   {displayTagline}
                 </div>
               )}
             </div>
           </div>
 
-          {/* Left: Proprietor + Contacts | Right: Dedicated Large High-Contrast QR */}
-          <div className="relative z-10 flex items-center justify-between gap-3 flex-1 min-h-0 my-[4px]">
-            <div className="min-w-0 flex-1 flex flex-col justify-center gap-[4px]">
-              {displayProprietor && (
-                <div className="flex items-baseline gap-2 min-w-0">
-                  <span className="text-[15.5px] font-bold text-white leading-tight truncate">
-                    {displayProprietor}
-                  </span>
-                  <span className="text-[10px] font-bold uppercase tracking-[0.11em] text-white/95 shrink-0">
-                    {displayRole}
-                  </span>
-                </div>
-              )}
+          <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 flex-1 min-h-0 my-[3px] overflow-hidden">
+            <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
+              {renderProprietorHeader({ nameColor: '#ffffff', roleColor: '#e2e8f0', baseNamePx: 14.8, baseRolePx: 9.4 })}
               {renderContacts({ mode: 'dark', compact: true })}
               {displayGstin && (
-                <div className="text-[9px] font-mono text-white/85 truncate">
+                <div className="font-mono text-white/85 break-words" style={{ fontSize: pxGstin(8.6), color: contactHex || undefined }}>
                   GSTIN: {displayGstin}
                 </div>
               )}
             </div>
 
-            {qrUrl && (
-              <div className="flex flex-col items-center shrink-0">
-                {renderQr(qrSize, 'dark')}
-                <span className="text-[8.8px] font-semibold uppercase tracking-wide text-white/95 mt-[3px] whitespace-nowrap">
-                  Scan Contact
-                </span>
-              </div>
+            {renderQr(
+              qrSize,
+              'dark',
+              'Scan Contact',
+              'text-[8.2px] font-semibold uppercase tracking-wide text-white/95 mt-[2.5px]'
             )}
           </div>
 
           {isFrontOnly && activeServices.length > 0 && (
-            <div className="relative z-10 pt-[5px] border-t border-white/25 shrink-0">
+            <div className="relative z-10 pt-[4px] border-t border-white/25 shrink-0">
               {renderServicesInline('dark')}
             </div>
           )}
@@ -1278,12 +3091,15 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     return (
       <div className="relative w-full h-full bg-white overflow-hidden flex">
         {showPhotos && (
-          <div className="relative w-[184px] h-full shrink-0 p-[9px]" style={{ backgroundColor: accentDeep }}>
+          <div
+            className="relative w-[178px] h-full shrink-0 p-[9px]"
+            style={{ background: `linear-gradient(165deg, ${accentDeep} 0%, ${accentDark} 100%)` }}
+          >
             <div
               className="w-full h-full rounded-[6px] overflow-hidden grid gap-[3px]"
               style={{
                 gridTemplateColumns: hasCustomPhoto ? '1fr' : '1fr 1fr',
-                backgroundColor: accentDeep,
+                border: '1px solid rgba(255,255,255,0.22)',
               }}
             >
               {galleryPhotos.slice(0, 4).map((src, idx) => (
@@ -1298,62 +3114,70 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           </div>
         )}
 
-        <div className="flex-1 min-w-0 p-[15px] flex flex-col justify-between bg-white">
-          <div className="min-h-0 flex-1 flex flex-col">
+        <div className="flex-1 min-w-0 p-[14px] flex flex-col justify-between bg-white">
+          <div className="min-h-0 flex-1 flex flex-col overflow-hidden">
             <div
-              className="flex items-center justify-between gap-2 pb-[6px] border-b shrink-0"
+              className="flex items-center justify-between gap-2 pb-[5px] border-b shrink-0"
               style={{ borderColor: accentBorder }}
             >
               <div
-                className="text-[11.2px] font-bold uppercase tracking-[0.12em] truncate"
-                style={{ color: accent }}
+                className="font-bold uppercase tracking-[0.12em] whitespace-normal break-words"
+                style={{ color: backHex || accent, fontSize: pxBackHeading(10.8) }}
               >
                 {displayBackHeading}
               </div>
-              {renderLogo(34, 'subtle', 6)}
+              {renderLogo(32, 'subtle', 6)}
             </div>
 
-            <div className="my-auto py-[4px] space-y-[6.5px]">
-              {activeServices.map((svc, idx) => {
-                const Icon = getServiceIcon(svc);
-                return (
-                  <div key={`${svc}-${idx}`} className="flex items-center gap-[8px] min-w-0">
-                    <span
-                      className="w-[20px] h-[20px] rounded-[4px] flex items-center justify-center shrink-0 text-white"
-                      style={{ backgroundColor: accent }}
-                    >
-                      <Icon className="w-[12px] h-[12px]" strokeWidth={2.3} />
-                    </span>
-                    <span className="text-[12.4px] font-semibold text-slate-800 leading-tight truncate min-w-0 flex-1">
-                      {svc}
-                    </span>
-                  </div>
-                );
-              })}
+            <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
+              <div data-card-zone="services-grid" className="py-[3px] space-y-[5px]">
+                {activeServices.map((svc, idx) => {
+                  const Icon = getServiceIcon(svc);
+                  return (
+                    <div key={`${svc}-${idx}`} className="flex items-start gap-[7px] min-w-0">
+                      <span
+                        className="w-[18px] h-[18px] rounded-[4px] flex items-center justify-center shrink-0 text-white mt-[0.5px]"
+                        style={{ backgroundColor: accent }}
+                      >
+                        <Icon className="w-[11px] h-[11px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.3} />
+                      </span>
+                      <span
+                        className="font-semibold text-slate-800 leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]"
+                        style={{ fontSize: pxServices(11.4), color: backHex || undefined }}
+                      >
+                        {svc}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-end justify-between gap-3 pt-[6px] border-t border-slate-100 shrink-0">
+          <div data-card-zone="footer" className="flex items-end justify-between gap-2.5 pt-[5px] border-t border-slate-100 shrink-0">
             <div className="min-w-0 flex-1">
               {displayPhone && (
-                <div className="text-[11.8px] font-mono font-bold text-slate-900 tabular-nums truncate">
+                <div
+                  className="font-mono font-bold text-slate-900 tabular-nums whitespace-normal break-words"
+                  style={{ fontSize: pxPhone(11), color: contactHex || undefined }}
+                >
                   {displayPhone}
                 </div>
               )}
               {addressLines.length > 0 && (
                 <div
-                  className="text-[10.4px] text-slate-600 overflow-hidden mt-[1.5px] flex flex-col"
-                  style={{ lineHeight: '1.25', maxHeight: '28px' }}
+                  className="text-slate-600 mt-[1.5px] flex flex-col"
+                  style={{ lineHeight: '1.22', fontSize: pxAddress(9.8), color: contactHex || undefined }}
                 >
                   {addressLines.map((line, i) => (
-                    <span key={i} className="truncate">
+                    <span key={i} className="whitespace-normal break-words">
                       {line}
                     </span>
                   ))}
                 </div>
               )}
             </div>
-            {renderQr(isSheetRatio ? 66 : 58, 'light')}
+            {renderQr(isSheetRatio ? 64 : 56, 'light')}
           </div>
         </div>
       </div>
@@ -1362,10 +3186,12 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
   return (
     <div
-      ref={innerRef}
+      ref={setComposedRef}
       data-card-width={widthPx}
       data-card-height={heightPx}
-      className={`select-none overflow-hidden ${className}`}
+      data-fit-tight={fitTight ? 'true' : undefined}
+      data-fit-scale={fitScale < 1 ? fitScale : undefined}
+      className={`select-none overflow-hidden card-export-surface ${fitTight ? 'card-fit-tight' : ''} ${className}`}
       style={cardShellStyle}
     >
       {renderContent()}

@@ -389,7 +389,19 @@
             "photo-showcase",
             "minimal-studio",
             "architectural-banner",
-            "signature-ribbon"
+            "signature-ribbon",
+            "aurora-luxe",
+            "sunset-ember",
+            "oceanic-silk",
+            "emerald-noir",
+            "rose-gold-velvet",
+            "frost-prism",
+            "champagne-noir",
+            "marble-atelier",
+            "royal-sapphire",
+            "terracotta-editorial",
+            "cyber-carbon",
+            "nordic-mono"
           ]
         },
         "accentColor": {
@@ -424,6 +436,63 @@
           "pattern": "^$|^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
         },
         "backHeading": { "type": "string", "maxLength": 60 },
+        "styleConfig": {
+          "type": "object",
+          "description": "Optional font family, per-section text scales, header/body X/Y offsets, and QR size/position offsets.",
+          "properties": {
+            "fontFamily": {
+              "type": "string",
+              "enum": [
+                "plus-jakarta",
+                "outfit",
+                "dm-sans",
+                "manrope",
+                "oswald",
+                "playfair",
+                "cormorant",
+                "cinzel",
+                "jetbrains-mono"
+              ]
+            },
+            "titleScale": { "type": "number", "minimum": 0.7, "maximum": 1.4 },
+            "nameScale": { "type": "number", "minimum": 0.7, "maximum": 1.4 },
+            "contactScale": { "type": "number", "minimum": 0.75, "maximum": 1.35 },
+            "servicesScale": { "type": "number", "minimum": 0.75, "maximum": 1.35 },
+            "headerX": { "type": "number", "minimum": -120, "maximum": 120 },
+            "headerY": { "type": "number", "minimum": -80, "maximum": 80 },
+            "bodyX": { "type": "number", "minimum": -120, "maximum": 120 },
+            "bodyY": { "type": "number", "minimum": -80, "maximum": 80 },
+            "qrSizeScale": { "type": "number", "minimum": 0.55, "maximum": 1.6 },
+            "qrX": { "type": "number", "minimum": -140, "maximum": 140 },
+            "qrY": { "type": "number", "minimum": -100, "maximum": 100 },
+            "lineSizesPx": {
+              "type": "object",
+              "properties": {
+                "businessNamePx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "taglinePx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "proprietorPx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "rolePx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "phonePx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "emailPx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "websitePx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "addressPx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "gstinPx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "backHeadingPx": { "type": "number", "minimum": 5, "maximum": 44 },
+                "servicesPx": { "type": "number", "minimum": 5, "maximum": 44 }
+              }
+            },
+            "textColors": {
+              "type": "object",
+              "properties": {
+                "brandColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+                "peopleColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+                "contactColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+                "backColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+              }
+            },
+            "matchIconsToText": { "type": "boolean" }
+          }
+        },
         "createdByEmail": { "type": "string", "maxLength": 120 },
         "updatedByEmail": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },

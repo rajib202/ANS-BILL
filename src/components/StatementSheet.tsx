@@ -16,13 +16,13 @@ interface StatementSheetSetProps {
   pageRefs?: React.MutableRefObject<(HTMLDivElement | null)[]>;
 }
 
-const FIRST_PAGE_ROWS = 20;
+const FIRST_PAGE_ROWS = 19;
 const EXTRA_PAGE_ROWS = 24;
 
-function chunkTransactions(rows: LedgerTransactionRow[]): LedgerTransactionRow[][] {
-  if (rows.length <= FIRST_PAGE_ROWS) return [rows];
-  const pages: LedgerTransactionRow[][] = [rows.slice(0, FIRST_PAGE_ROWS)];
-  let cursor = FIRST_PAGE_ROWS;
+function chunkTransactions(rows: LedgerTransactionRow[], firstPageMax = FIRST_PAGE_ROWS): LedgerTransactionRow[][] {
+  if (rows.length <= firstPageMax) return [rows];
+  const pages: LedgerTransactionRow[][] = [rows.slice(0, firstPageMax)];
+  let cursor = firstPageMax;
   while (cursor < rows.length) {
     pages.push(rows.slice(cursor, cursor + EXTRA_PAGE_ROWS));
     cursor += EXTRA_PAGE_ROWS;
@@ -38,7 +38,9 @@ export const StatementSheetSet: React.FC<StatementSheetSetProps> = ({
   firm,
   pageRefs,
 }) => {
-  const pages = chunkTransactions(transactions);
+  const addressLineCount = getFilledAddressLines(profile.address).length;
+  const firstPageLimit = addressLineCount >= 3 && profile.tagline ? 18 : FIRST_PAGE_ROWS;
+  const pages = chunkTransactions(transactions, firstPageLimit);
   const totalPages = pages.length;
   const currency = profile.currencySymbol || '₹';
   const generatedDate = formatDisplayDate(getTodayIso());
@@ -454,21 +456,21 @@ export const StatementSheetSet: React.FC<StatementSheetSetProps> = ({
             <div className="pt-4 mt-4 shrink-0" style={{ borderTop: '1px solid #e2e8f0' }}>
               {isLast ? (
                 <div className="flex items-end justify-between gap-6">
-                  <div className="text-[#334155] space-y-0.5 max-w-[360px]" style={{ fontSize: '10px', lineHeight: 1.4 }}>
+                  <div className="text-[#334155] space-y-0.5 flex-1 min-w-0 max-w-[380px] break-words" style={{ fontSize: '10px', lineHeight: 1.4 }}>
                     {customer.balanceDue > 0 && (profile.bankName || profile.upiId) ? (
                       <>
                         <div className="font-bold text-[#0f172a] mb-1" style={{ fontSize: '10.5px' }}>
                           Payment Details (Please clear pending balance):
                         </div>
                         {profile.bankName && (
-                          <div>
+                          <div className="break-words">
                             Bank: {profile.bankName}
                             {profile.accountNo ? ` · A/C: ${profile.accountNo}` : ''}
                             {profile.ifsc ? ` · IFSC: ${profile.ifsc}` : ''}
                           </div>
                         )}
                         {profile.upiId && (
-                          <div className="font-mono">UPI ID: {profile.upiId}</div>
+                          <div className="font-mono break-all">UPI ID: {profile.upiId}</div>
                         )}
                       </>
                     ) : (

@@ -41,41 +41,46 @@ function ContactBlock({
   iconColor: string;
   accentColor: string;
 }) {
+  const addressLines = getFilledAddressLines(profile.address);
+  const denseContacts = addressLines.length >= 3 && Boolean(profile.email) && Boolean(profile.gstin);
   return (
-    <div className="flex flex-col justify-center gap-[3px] min-w-0">
+    <div
+      className={`flex flex-col justify-center min-w-0 max-h-full overflow-hidden ${
+        denseContacts ? 'gap-[1.5px]' : 'gap-[3px]'
+      }`}
+    >
       {profile.proprietor && (
-        <div className="truncate" style={{ fontSize: '11.5px', lineHeight: 1.34, color: textColor }}>
+        <div
+          className="truncate"
+          style={{ fontSize: denseContacts ? '10.8px' : '11.5px', lineHeight: 1.28, color: textColor }}
+        >
           <span className="font-medium opacity-85">Proprietor: </span>
           <span className="font-extrabold uppercase tracking-[0.015em]" style={{ color: nameColor }}>
             {profile.proprietor}
           </span>
         </div>
       )}
-      {(() => {
-        const addressLines = getFilledAddressLines(profile.address);
-        if (addressLines.length === 0) return null;
-        return (
-          <div
-            className="flex items-start gap-1.5"
-            style={{ fontSize: '9.8px', lineHeight: 1.32, color: textColor }}
-          >
-            <div className="shrink-0 mt-[2px]">
-              <LocationIcon color={iconColor} />
-            </div>
-            <div className="flex flex-col min-w-0">
-              {addressLines.map((line, i) => (
-                <span key={i} className="truncate">
-                  {line}
-                </span>
-              ))}
-            </div>
+      {addressLines.length > 0 && (
+        <div
+          className="flex items-start gap-1.5"
+          style={{ fontSize: denseContacts ? '9.2px' : '9.8px', lineHeight: 1.28, color: textColor }}
+        >
+          <div className="shrink-0 mt-[2px]">
+            <LocationIcon color={iconColor} />
           </div>
-        );
-      })()}
+          <div className="flex flex-col min-w-0">
+            {addressLines.slice(0, 3).map((line, i) => (
+              <span key={i} className="truncate">
+                {line}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       {profile.phone && (
         <div
           className="flex items-center gap-1.5"
-          style={{ fontSize: '9.8px', lineHeight: 1.34, color: textColor }}
+          style={{ fontSize: denseContacts ? '9.2px' : '9.8px', lineHeight: 1.28, color: textColor }}
         >
           <PhoneIcon color={iconColor} />
           <span className="whitespace-nowrap tabular-nums">Mob: {profile.phone}</span>
@@ -84,14 +89,17 @@ function ContactBlock({
       {profile.email && (
         <div
           className="flex items-center gap-1.5"
-          style={{ fontSize: '9.6px', lineHeight: 1.34, color: textColor }}
+          style={{ fontSize: denseContacts ? '9px' : '9.6px', lineHeight: 1.28, color: textColor }}
         >
           <MailIcon color={iconColor} />
           <span className="truncate">Email: {profile.email}</span>
         </div>
       )}
       {profile.gstin && (
-        <div className="font-semibold truncate" style={{ fontSize: '9.4px', lineHeight: 1.32, color: accentColor }}>
+        <div
+          className="font-semibold truncate"
+          style={{ fontSize: denseContacts ? '8.9px' : '9.4px', lineHeight: 1.26, color: accentColor }}
+        >
           GSTIN: {profile.gstin}
         </div>
       )}
@@ -244,28 +252,28 @@ function HeaderBrandLockup({
           draggable={false}
         />
       )}
-      <div className="min-w-0">
+      <div className="min-w-0 max-h-full overflow-hidden">
         <div
-          className="font-extrabold uppercase tracking-[-0.02em] leading-[1.12]"
-          style={{ color: line1Color, fontSize: line1.length > 12 ? '17.5px' : '21px' }}
+          className="font-extrabold uppercase tracking-[-0.02em] leading-[1.1] truncate"
+          style={{ color: line1Color, fontSize: line1.length > 14 ? '16.5px' : line1.length > 12 ? '17.5px' : '21px' }}
         >
           {line1}
         </div>
         {line2 && (
           <div
-            className="font-extrabold uppercase tracking-[-0.015em] leading-[1.12]"
-            style={{ color: line2Color, fontSize: line2.length > 12 ? '17.5px' : '21px' }}
+            className="font-extrabold uppercase tracking-[-0.015em] leading-[1.1] truncate"
+            style={{ color: line2Color, fontSize: line2.length > 14 ? '16.5px' : line2.length > 12 ? '17.5px' : '21px' }}
           >
             {line2}
           </div>
         )}
         {profile.tagline && (
           <div
-            className="pl-2 border-l-2 font-semibold mt-1 leading-[1.3]"
+            className="pl-2 border-l-2 font-semibold mt-1 leading-[1.24] line-clamp-2"
             style={{
               borderColor: taglineBorderColor,
               color: taglineColor,
-              fontSize: '9px',
+              fontSize: '8.8px',
               letterSpacing: '0.01em',
             }}
           >
@@ -539,7 +547,7 @@ export const ThemedHeader: React.FC<{
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '42px 48px 16px 48px' }}
+          style={{ padding: '38px 48px 14px 48px' }}
         >
           <HeaderBrandLockup
             firm={firm}
@@ -643,7 +651,7 @@ export const ThemedHeader: React.FC<{
 
         <div
           className="relative h-full flex items-center justify-between gap-4"
-          style={{ padding: '42px 48px 16px 48px' }}
+          style={{ padding: '38px 48px 14px 48px' }}
         >
           <HeaderBrandLockup
             firm={firm}
@@ -891,10 +899,13 @@ export const ThemedFooter: React.FC<{
                     />
                   </div>
                   <div
-                    className="flex-1 flex items-center justify-center px-1.5 text-center font-bold text-[#064e3b] bg-white border-t border-teal-100 whitespace-nowrap overflow-hidden"
-                    style={{ fontSize: svc.label.length > 22 ? '8.5px' : '9.4px', lineHeight: 1.1 }}
+                    className="flex-1 flex items-center justify-center px-1.5 text-center font-bold text-[#064e3b] bg-white border-t border-teal-100 overflow-hidden"
+                    style={{
+                      fontSize: svc.label.length > 24 ? '7.8px' : svc.label.length > 19 ? '8.5px' : '9.3px',
+                      lineHeight: 1.1,
+                    }}
                   >
-                    {svc.label}
+                    <span className="truncate w-full">{svc.label}</span>
                   </div>
                 </div>
               ))}
@@ -960,10 +971,13 @@ export const ThemedFooter: React.FC<{
                     />
                   </div>
                   <div
-                    className="flex-1 flex items-center justify-center px-1.5 text-center font-bold text-white tracking-[0.015em] whitespace-nowrap overflow-hidden"
-                    style={{ fontSize: svc.label.length > 22 ? '8.5px' : '9.3px', lineHeight: 1.1 }}
+                    className="flex-1 flex items-center justify-center px-1.5 text-center font-bold text-white tracking-[0.015em] overflow-hidden"
+                    style={{
+                      fontSize: svc.label.length > 24 ? '7.8px' : svc.label.length > 19 ? '8.4px' : '9.2px',
+                      lineHeight: 1.1,
+                    }}
                   >
-                    {svc.label}
+                    <span className="truncate w-full">{svc.label}</span>
                   </div>
                 </div>
               ))}
@@ -1032,10 +1046,13 @@ export const ThemedFooter: React.FC<{
                     />
                   </div>
                   <div
-                    className="flex-1 flex items-center justify-center px-1.5 text-center font-bold text-[#14532d] bg-white border-t border-emerald-100 whitespace-nowrap overflow-hidden"
-                    style={{ fontSize: svc.label.length > 22 ? '8.5px' : '9.3px', lineHeight: 1.1 }}
+                    className="flex-1 flex items-center justify-center px-1.5 text-center font-bold text-[#14532d] bg-white border-t border-emerald-100 overflow-hidden"
+                    style={{
+                      fontSize: svc.label.length > 24 ? '7.8px' : svc.label.length > 19 ? '8.4px' : '9.2px',
+                      lineHeight: 1.1,
+                    }}
                   >
-                    {svc.label}
+                    <span className="truncate w-full">{svc.label}</span>
                   </div>
                 </div>
               ))}
@@ -1220,8 +1237,17 @@ export const ThemedFooter: React.FC<{
         )}
 
         <div
-          className="text-center font-semibold tracking-[0.01em] whitespace-nowrap"
-          style={{ fontSize: '10.6px', lineHeight: 1.2, color: '#0f172a' }}
+          className="text-center font-semibold tracking-[0.01em] truncate max-w-full px-1"
+          style={{
+            fontSize:
+              services.map((s) => s.label).join(' | ').length > 86
+                ? '8.8px'
+                : services.map((s) => s.label).join(' | ').length > 72
+                ? '9.6px'
+                : '10.6px',
+            lineHeight: 1.2,
+            color: '#0f172a',
+          }}
         >
           {services.map((svc, idx) => (
             <React.Fragment key={svc.label}>

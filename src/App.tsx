@@ -134,10 +134,34 @@ interface ToastState {
 function extractFriendlyError(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   let detail = raw;
+  let opContext = '';
   try {
-    const parsed = JSON.parse(raw) as { error?: string };
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      operationType?: string;
+      path?: string | null;
+    };
     if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
       detail = parsed.error.trim();
+      const op = typeof parsed.operationType === 'string' ? parsed.operationType.trim() : '';
+      const rawPath = typeof parsed.path === 'string' ? parsed.path.trim() : '';
+      if (rawPath) {
+        const parts = rawPath.split('/').filter(Boolean);
+        const colName = parts.length >= 3 ? parts[2] : parts[parts.length - 1];
+        const colLabels: Record<string, string> = {
+          businessCards: 'visiting cards',
+          bills: 'bills',
+          receipts: 'receipts',
+          customers: 'customers',
+          presets: 'presets',
+          settings: 'firm settings',
+          assets: 'signature',
+        };
+        const friendlyCol = colLabels[colName] || colName;
+        opContext = op ? ` (${op} on ${friendlyCol})` : ` (${friendlyCol})`;
+      } else if (op) {
+        opContext = ` (${op})`;
+      }
     }
   } catch {
     // Not JSON error payload
@@ -148,7 +172,7 @@ function extractFriendlyError(err: unknown, fallback: string): string {
     return `${fallback}: Daily database quota exceeded. It resets at midnight Pacific.`;
   }
   if (lower.includes('permission') || lower.includes('insufficient')) {
-    return `${fallback}: Permission denied. Ensure Firestore rules are deployed and you are signed in with an authorized account.`;
+    return `${fallback}: Permission denied${opContext}. Ensure Firestore rules are deployed and you are signed in with an authorized account.`;
   }
   if (lower.includes('failed-precondition') || lower.includes('index')) {
     return `${fallback}: Database query needs setup. Please refresh and try again.`;
@@ -560,10 +584,24 @@ function AppContent() {
   );
   const effectiveZoom = manualZoom ?? fitZoom;
   const totals = useMemo(() => computeBillTotals(draft), [draft]);
-  const pageCount = useMemo(
-    () => paginateBillItems(draft.items, draft.discountEnabled || draft.gstEnabled).length,
-    [draft.items, draft.discountEnabled, draft.gstEnabled]
-  );
+  const pageCount = useMemo(() => {
+    const hasExtraSummary = draft.discountEnabled || draft.gstEnabled;
+    const extraSummaryLines =
+      (hasExtraSummary ? 1 : 0) +
+      (draft.discountEnabled && totals.discountAmount > 0 ? 1 : 0) +
+      (draft.gstEnabled ? (draft.gstMode === 'CGST_SGST' ? 2 : 1) : 0) +
+      (hasExtraSummary && totals.roundOff !== 0 ? 1 : 0);
+    return paginateBillItems(draft.items, hasExtraSummary, {
+      showHsn: draft.showHsn,
+      notes: draft.notes,
+      termsCount: profile.terms.length,
+      hasAmountInWords: draft.showWords && totals.grandTotal > 0,
+      amountWordsLen: totals.amountInWords.length,
+      customerNameLen:
+        (draft.customerName || '').length + (draft.customerGstin ? draft.customerGstin.length + 12 : 0),
+      extraSummaryLines,
+    }).length;
+  }, [draft, totals, profile.terms.length]);
 
   // Offscreen PDF export for History rows
   useEffect(() => {
@@ -1626,7 +1664,7 @@ function AppContent() {
     setIsExportingCard(true);
     try {
       if (node) {
-        const pngDataUrl = await captureCardFacePng(node, 2.5);
+        const pngDataUrl = await captureCardFacePng(node);
         const file = await dataUrlToPngFile(pngDataUrl, `${baseName}.png`);
         const nav = navigator as Navigator & {
           canShare?: (data: ShareData) => boolean;

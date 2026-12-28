@@ -5,6 +5,11 @@ import {
   CardPrintOrientation,
   CardSheetSideMode,
 } from '../types/billing';
+import {
+  applyNormalizedExportMetrics,
+  ensureSubtreeFontsLoaded,
+  getCachedFontEmbedCss,
+} from './exportFonts';
 
 // Logical canvas size for a 3.5" x 2.0" visiting card (504 x 288 -> 1.75:1)
 export const CARD_RENDER_WIDTH = 504;
@@ -13,6 +18,13 @@ export const CARD_RENDER_HEIGHT = 288;
 // Native aspect-true canvas size for corner-to-corner 18" x 12" (5x5 -> 3.6" x 2.4" per card -> 1.50:1)
 export const SHEET_CARD_RENDER_WIDTH = 540;
 export const SHEET_CARD_RENDER_HEIGHT = 360;
+
+// Exact 450 DPI capture scales:
+// - Single card 3.5" x 2.0" @ 504x288 => 3.125x = 1575 x 900 px (450.0 DPI)
+// - 25-Up cell  3.6" x 2.4" @ 540x360 => 3.000x = 1620 x 1080 px (450.0 DPI)
+export const SINGLE_CARD_DPI = 450;
+export const SINGLE_CARD_DPI_SCALE = 3.125;
+export const SHEET_CARD_DPI_SCALE = 3.0;
 
 const PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 
@@ -47,16 +59,14 @@ function waitForImages(container: HTMLElement): Promise<void> {
 }
 
 /**
- * Captures a rendered business card face at print-ready resolution (~300 DPI).
+ * Captures a rendered business card face at print-ready 450 DPI resolution.
  */
 export async function captureCardFacePng(
   node: HTMLElement,
-  pixelRatio = 2.5,
+  pixelRatio = SINGLE_CARD_DPI_SCALE,
   targetSize?: { width: number; height: number }
 ): Promise<string> {
-  if (document.fonts && document.fonts.ready) {
-    await document.fonts.ready;
-  }
+  await ensureSubtreeFontsLoaded(node);
   await waitForImages(node);
 
   const parsedW = Number(node.dataset.cardWidth);
@@ -84,12 +94,14 @@ export async function captureCardFacePng(
   clone.style.width = `${renderWidth}px`;
   clone.style.height = `${renderHeight}px`;
   clone.style.margin = '0';
+  applyNormalizedExportMetrics(clone);
 
   wrapper.appendChild(clone);
   document.body.appendChild(wrapper);
 
   try {
     await waitForImages(clone);
+    const fontEmbedCSS = await getCachedFontEmbedCss(clone);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
     return await toPng(clone, {
@@ -99,6 +111,7 @@ export async function captureCardFacePng(
       cacheBust: false,
       backgroundColor: '#ffffff',
       skipAutoScale: true,
+      ...(fontEmbedCSS ? { fontEmbedCSS } : {}),
     });
   } finally {
     document.body.removeChild(wrapper);
@@ -118,7 +131,7 @@ export async function downloadCardPng(
   node: HTMLElement,
   filenameBase: string
 ): Promise<string> {
-  const dataUrl = await captureCardFacePng(node, 2.5);
+  const dataUrl = await captureCardFacePng(node, SINGLE_CARD_DPI_SCALE);
   const file = await dataUrlToPngFile(dataUrl, filenameBase);
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
@@ -151,7 +164,7 @@ export async function exportSingleCardPdf(
   });
 
   for (let i = 0; i < faces.length; i++) {
-    const dataUrl = await captureCardFacePng(faces[i], 2.5);
+    const dataUrl = await captureCardFacePng(faces[i], SINGLE_CARD_DPI_SCALE);
     if (i > 0) pdf.addPage([3.5, 2.0], 'landscape');
     pdf.addImage(dataUrl, 'PNG', 0, 0, 3.5, 2.0, undefined, 'FAST');
   }
@@ -313,7 +326,7 @@ export async function buildSheet25Pdf(params: {
       pdf.addPage([geom.sheetW, geom.sheetH], geom.isLandscape ? 'landscape' : 'portrait');
     }
 
-    const baseDataUrl = await captureCardFacePng(pages[p].node, 2.2);
+    const baseDataUrl = await captureCardFacePng(pages[p].node, SHEET_CARD_DPI_SCALE);
     const cellDataUrl = geom.isLandscape ? baseDataUrl : await rotatePng90(baseDataUrl);
     const imageAlias = `card_face_${pages[p].label}_${geom.isLandscape ? 'land' : 'port'}`;
 
@@ -378,7 +391,7 @@ export async function printSheet25Pdf(params: {
 
   const sheetDataUrls: { dataUrl: string; label: 'front' | 'back' }[] = [];
   for (const page of pages) {
-    const baseDataUrl = await captureCardFacePng(page.node, 2.0);
+    const baseDataUrl = await captureCardFacePng(page.node, SHEET_CARD_DPI_SCALE);
     const finalUrl = geom.isLandscape ? baseDataUrl : await rotatePng90(baseDataUrl);
     if (!PNG_DATA_URL_RE.test(finalUrl)) {
       throw new Error('Could not prepare card image for print.');

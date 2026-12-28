@@ -373,7 +373,10 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           await exportPagesToPdf(nodes, baseName);
           onNotify(`Downloaded ${baseName}.pdf`, 'success');
         } else {
-          await printPagesReliably(nodes, baseName);
+          const printMode = await printPagesReliably(nodes, baseName);
+          if (printMode === 'blocked') {
+            onNotify('Browser blocked print popup — tap Download PDF to print.', 'info');
+          }
         }
       } catch (err) {
         console.error(err);

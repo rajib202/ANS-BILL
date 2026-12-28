@@ -95,7 +95,9 @@ export const CardSheet25Modal: React.FC<CardSheet25ModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="18x12 inch corner-to-corner 25-card print sheet"
-      onClick={onClose}
+      onClick={() => {
+        if (!isBusy) onClose();
+      }}
     >
       <div
         className="w-full max-w-[1040px] max-h-[94vh] bg-white rounded-xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
@@ -114,7 +116,9 @@ export const CardSheet25Modal: React.FC<CardSheet25ModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              if (!isBusy) onClose();
+            }}
             className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
             aria-label="Close print sheet modal"
           >
@@ -378,7 +382,9 @@ export const CardSheet25Modal: React.FC<CardSheet25ModalProps> = ({
         <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex flex-wrap items-center justify-end gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              if (!isBusy) onClose();
+            }}
             className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             Cancel

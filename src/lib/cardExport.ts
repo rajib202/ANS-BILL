@@ -363,7 +363,7 @@ export async function printSheet25Pdf(params: {
   cutGuide: CardCutGuideMode;
   sideMode: CardSheetSideMode;
   title: string;
-}): Promise<void> {
+}): Promise<'iframe' | 'blocked'> {
   const geom = getSheet25Geometry(params.orientation, params.cutGuide);
   const pages: { label: 'front' | 'back'; node: HTMLElement }[] = [];
   if ((params.sideMode === 'front' || params.sideMode === 'duplex') && params.frontNode) {
@@ -386,6 +386,11 @@ export async function printSheet25Pdf(params: {
     sheetDataUrls.push({ dataUrl: finalUrl, label: page.label });
   }
 
+  const userActivation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+  if (userActivation && !userActivation.isActive) {
+    return 'blocked';
+  }
+
   const existing = document.getElementById('__card_sheet_print_iframe__');
   if (existing) existing.remove();
 
@@ -393,16 +398,17 @@ export async function printSheet25Pdf(params: {
   iframe.id = '__card_sheet_print_iframe__';
   iframe.setAttribute('aria-hidden', 'true');
   iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
+  iframe.style.left = '-12000px';
+  iframe.style.top = '0';
+  iframe.style.width = `${geom.sheetW}in`;
+  iframe.style.height = `${geom.sheetH}in`;
+  iframe.style.opacity = '1';
+  iframe.style.pointerEvents = 'none';
   iframe.style.border = '0';
-  iframe.style.visibility = 'hidden';
   document.body.appendChild(iframe);
 
   const doc = iframe.contentDocument || iframe.contentWindow?.document;
-  if (!doc) {
+  if (!doc || !iframe.contentWindow) {
     iframe.remove();
     throw new Error('Print preview frame unavailable.');
   }
@@ -538,10 +544,18 @@ export async function printSheet25Pdf(params: {
     });
   });
 
-  await new Promise((r) => window.setTimeout(r, 120));
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   try {
-    iframe.contentWindow?.focus();
-    iframe.contentWindow?.print();
+    iframe.contentWindow.addEventListener(
+      'afterprint',
+      () => {
+        window.setTimeout(() => iframe.remove(), 1000);
+      },
+      { once: true }
+    );
+    iframe.contentWindow.focus();
+    iframe.contentWindow.print();
+    return 'iframe';
   } finally {
     window.setTimeout(() => iframe.remove(), 60000);
   }

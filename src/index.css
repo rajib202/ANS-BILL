@@ -125,6 +125,47 @@ body {
     break-after: auto;
     page-break-after: auto;
   }
+
+  html:has(body.printing-envelope),
+  body.printing-envelope,
+  body.printing-envelope #root,
+  body.printing-envelope .print-shell,
+  body.printing-envelope main {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-envelope .no-print,
+  body.printing-envelope .envelope-studio-screen {
+    display: none !important;
+  }
+
+  body.printing-envelope .envelope-print-only {
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: hidden !important;
+  }
+
+  body.printing-envelope .envelope-print-only > div {
+    width: 100% !important;
+    height: 100% !important;
+  }
+}
+
+.envelope-print-only {
+  display: none;
 }
 
 .clean-scroll::-webkit-scrollbar {

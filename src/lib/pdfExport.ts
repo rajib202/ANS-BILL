@@ -257,7 +257,7 @@ export function buildWhatsAppDueReminderUrl(params: {
 export async function printPagesReliably(
   pageElements: HTMLElement[],
   title: string
-): Promise<'iframe' | 'native'> {
+): Promise<'iframe' | 'native' | 'blocked'> {
   if (!pageElements.length) {
     window.print();
     return 'native';
@@ -272,22 +272,32 @@ export async function printPagesReliably(
     dataUrls.push(await capturePageDataUrl(el, 2.2));
   }
 
-  return new Promise<'iframe' | 'native'>((resolve) => {
+  const userActivation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+  if (userActivation && !userActivation.isActive) {
+    window.print();
+    return 'blocked';
+  }
+
+  return new Promise<'iframe' | 'native' | 'blocked'>((resolve) => {
+    const existing = document.getElementById('__a4_direct_print_iframe__');
+    if (existing) existing.remove();
+
     const iframe = document.createElement('iframe');
+    iframe.id = '__a4_direct_print_iframe__';
     iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '1px';
-    iframe.style.height = '1px';
-    iframe.style.opacity = '0';
+    iframe.style.left = '-12000px';
+    iframe.style.top = '0';
+    iframe.style.width = '210mm';
+    iframe.style.height = '297mm';
+    iframe.style.opacity = '1';
     iframe.style.pointerEvents = 'none';
     iframe.style.border = '0';
     iframe.setAttribute('aria-hidden', 'true');
 
-    const cleanup = () => {
+    const removeIframeSoon = () => {
       window.setTimeout(() => {
         if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 1500);
+      }, 1000);
     };
 
     const safeTitle = (title || 'Business Billing Document')
@@ -302,7 +312,7 @@ export async function printPagesReliably(
 
     const doc = iframe.contentDocument || iframe.contentWindow?.document;
     if (!doc || !iframe.contentWindow || safeDataUrls.length === 0) {
-      cleanup();
+      iframe.remove();
       window.print();
       resolve('native');
       return;
@@ -321,7 +331,7 @@ export async function printPagesReliably(
       const style = doc.createElement('style');
       style.textContent = [
         '@page { size: A4 portrait; margin: 0; }',
-        'html, body { margin: 0; padding: 0; background: #fff; }',
+        'html, body { margin: 0; padding: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }',
         '.sheet { width: 210mm; height: 297mm; margin: 0; padding: 0; page-break-after: always; break-after: page; overflow: hidden; }',
         '.sheet:last-child { page-break-after: auto; break-after: auto; }',
         'img { width: 210mm; height: 297mm; display: block; object-fit: fill; }',
@@ -353,16 +363,23 @@ export async function printPagesReliably(
         window.clearTimeout(readyTimer);
         readyTimer = null;
       }
-      try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-        cleanup();
-        resolve('iframe');
-      } catch {
-        cleanup();
-        window.print();
-        resolve('native');
-      }
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          try {
+            iframe.contentWindow?.addEventListener('afterprint', removeIframeSoon, { once: true });
+            window.setTimeout(() => {
+              if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+            }, 60000);
+            iframe.contentWindow?.focus();
+            iframe.contentWindow?.print();
+            resolve('iframe');
+          } catch {
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+            window.print();
+            resolve('native');
+          }
+        })
+      );
     };
 
     const imgs = Array.from(doc.querySelectorAll('img'));
@@ -377,7 +394,7 @@ export async function printPagesReliably(
       if (pending <= 0) {
         window.clearTimeout(safety);
         if (readyTimer === null && !printed) {
-          readyTimer = window.setTimeout(triggerPrint, 120);
+          readyTimer = window.setTimeout(triggerPrint, 80);
         }
       }
     };

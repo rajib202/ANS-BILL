@@ -204,6 +204,8 @@ function AppContent() {
     createDefaultBillDraft(buildDefaultProfileForFirm('primary'), [], 'primary')
   );
   const [isDirty, setIsDirty] = useState(false);
+  const [isReceiptDirty, setIsReceiptDirty] = useState(false);
+  const [isCardDirty, setIsCardDirty] = useState(false);
 
   const [savedBills, setSavedBills] = useState<SavedBill[]>([]);
   const [receipts, setReceipts] = useState<SavedReceipt[]>([]);
@@ -345,6 +347,8 @@ function AppContent() {
       setCardDraft(createDefaultBusinessCardDraft(baseProfile, firmId));
       setSyncLinkedBill(true);
       setIsDirty(false);
+      setIsReceiptDirty(false);
+      setIsCardDirty(false);
       setBillsLoading(true);
 
       try {
@@ -380,6 +384,8 @@ function AppContent() {
         );
         setCardDraft(createDefaultBusinessCardDraft(data.profile, firmId));
         setIsDirty(false);
+        setIsReceiptDirty(false);
+        setIsCardDirty(false);
       } catch (err) {
         if (loadRequestRef.current !== reqId) return;
         console.error(err);
@@ -397,7 +403,7 @@ function AppContent() {
     (target: FirmWorkspaceId | 'SELECTOR') => {
       setFirmMenuOpen(false);
       if (target === activeFirmId) return;
-      if (isDirty) {
+      if (isDirty || isReceiptDirty || isCardDirty) {
         setPendingSwitchFirmId(target);
         return;
       }
@@ -414,6 +420,8 @@ function AppContent() {
         setPresets([]);
         setSignature(null);
         setIsDirty(false);
+        setIsReceiptDirty(false);
+        setIsCardDirty(false);
         setWhatsAppBanner(null);
         setHistoryReceiptAction(null);
         setHistoryExportBill(null);
@@ -423,7 +431,7 @@ function AppContent() {
       }
       void loadFirmWorkspace(target);
     },
-    [activeFirmId, isDirty, loadFirmWorkspace]
+    [activeFirmId, isDirty, isReceiptDirty, isCardDirty, loadFirmWorkspace]
   );
 
   const confirmPendingFirmSwitch = () => {
@@ -443,6 +451,8 @@ function AppContent() {
       setPresets([]);
       setSignature(null);
       setIsDirty(false);
+      setIsReceiptDirty(false);
+      setIsCardDirty(false);
       setWhatsAppBanner(null);
       setHistoryReceiptAction(null);
       setHistoryExportBill(null);
@@ -474,6 +484,9 @@ function AppContent() {
         setHistoryExportBill(null);
         setHistoryShareBill(null);
         setPendingDuplicateConfirm(null);
+        setIsDirty(false);
+        setIsReceiptDirty(false);
+        setIsCardDirty(false);
         setAuthReady(true);
         return;
       }
@@ -501,6 +514,9 @@ function AppContent() {
         setHistoryExportBill(null);
         setHistoryShareBill(null);
         setPendingDuplicateConfirm(null);
+        setIsDirty(false);
+        setIsReceiptDirty(false);
+        setIsCardDirty(false);
         try {
           await signOut(auth);
         } catch {
@@ -600,7 +616,10 @@ function AppContent() {
             await shareReceiptViaWhatsAppRef.current(receipt, node);
           }
         } else {
-          await printPagesReliably([node], baseName);
+          const printMode = await printPagesReliably([node], baseName);
+          if (printMode === 'blocked') {
+            showToast('Print dialog was blocked by browser — tap PDF to download and print.', 'info');
+          }
         }
       } catch (err) {
         console.error(err);
@@ -762,6 +781,8 @@ function AppContent() {
       setHistoryShareBill(null);
       setPendingDuplicateConfirm(null);
       setIsDirty(false);
+      setIsReceiptDirty(false);
+      setIsCardDirty(false);
       showToast('Signed out', 'info');
     } catch {
       showToast('Could not sign out.', 'error');
@@ -771,6 +792,16 @@ function AppContent() {
   const handleDraftChange = (next: BillDraft) => {
     setDraft(next);
     setIsDirty(true);
+  };
+
+  const handleReceiptDraftChange = (next: ReceiptDraft) => {
+    setReceiptDraft(next);
+    setIsReceiptDirty(true);
+  };
+
+  const handleCardDraftChange = (next: BusinessCardDraft) => {
+    setCardDraft(next);
+    setIsCardDirty(true);
   };
 
   const handleNewBill = () => {
@@ -932,7 +963,9 @@ function AppContent() {
     try {
       const title = draft.billNumber.trim() || `${activeFirm.billPrefix}-Bill`;
       const mode = await printPagesReliably(nodes, title);
-      if (mode === 'native') {
+      if (mode === 'blocked') {
+        showToast('Print dialog was blocked by browser — tap Download PDF to print.', 'info');
+      } else if (mode === 'native') {
         showToast('Print dialog sent. If blocked on mobile, tap Download PDF.', 'info');
       }
     } catch (err) {
@@ -1118,6 +1151,7 @@ function AppContent() {
     if (!activeFirmId) return;
     setReceiptDraft(createDefaultReceiptDraft(profile, existingReceiptNumbers, activeFirmId));
     setSyncLinkedBill(true);
+    setIsReceiptDirty(false);
   }, [profile, existingReceiptNumbers, activeFirmId]);
 
   const handleMakeReceiptFromBill = useCallback(
@@ -1125,6 +1159,7 @@ function AppContent() {
       if (!activeFirmId) return;
       setReceiptDraft(createDefaultReceiptDraft(profile, existingReceiptNumbers, activeFirmId, bill));
       setSyncLinkedBill(true);
+      setIsReceiptDirty(true);
       setActiveTab('receipts');
       showToast(`Receipt ready for ${bill.billNumber}`, 'info');
     },
@@ -1164,6 +1199,7 @@ function AppContent() {
       balanceAfterPayment: round2(Math.max(0, total - alreadyPaid - suggested)),
     });
     setSyncLinkedBill(Boolean(draft.id));
+    setIsReceiptDirty(true);
     setActiveTab('receipts');
     showToast('Pre-filled receipt from current bill', 'info');
   }, [activeFirmId, draft, savedBills, profile, existingReceiptNumbers, handleMakeReceiptFromBill, showToast]);
@@ -1196,6 +1232,7 @@ function AppContent() {
         balanceAfterPayment: round2(Math.max(0, billTotal - alreadyPaid - suggested)),
       }));
       setSyncLinkedBill(true);
+      setIsReceiptDirty(true);
     },
     [activeFirmId]
   );
@@ -1208,6 +1245,7 @@ function AppContent() {
       linkedBillTotal: 0,
       balanceAfterPayment: 0,
     }));
+    setIsReceiptDirty(true);
   }, []);
 
   const performSaveReceipt = async () => {
@@ -1230,6 +1268,7 @@ function AppContent() {
         return next.sort((a, b) => b.createdAtMs - a.createdAtMs);
       });
       setReceiptDraft(result.savedReceipt);
+      setIsReceiptDirty(false);
       const allUpdates = result.updatedBillPayments;
       if (allUpdates.length > 0) {
         const updateMap = new Map(allUpdates.map((u) => [u.billId, u]));
@@ -1306,6 +1345,7 @@ function AppContent() {
   const handleOpenSavedReceipt = (receipt: SavedReceipt) => {
     setReceiptDraft(receipt);
     setSyncLinkedBill(Boolean(receipt.linkedBillId));
+    setIsReceiptDirty(false);
     setActiveTab('receipts');
   };
 
@@ -1320,6 +1360,7 @@ function AppContent() {
       setReceipts((prev) => prev.filter((r) => r.id !== receiptId));
       if (receiptDraft.id === receiptId) {
         setReceiptDraft((prev) => ({ ...prev, id: undefined }));
+        setIsReceiptDirty(true);
       }
       if (result.updatedBillPayment) {
         const { billId, paymentStatus, paidAmount } = result.updatedBillPayment;
@@ -1374,7 +1415,10 @@ function AppContent() {
       receiptPrintLayout === 'three-up' ? '-3up' : ''
     }`;
     try {
-      await printPagesReliably([node], title);
+      const mode = await printPagesReliably([node], title);
+      if (mode === 'blocked') {
+        showToast('Print dialog was blocked by browser — tap Download PDF to print.', 'info');
+      }
     } catch (err) {
       console.error(err);
       showToast('Could not prepare receipt for print.', 'error');
@@ -1453,6 +1497,7 @@ function AppContent() {
   const handleNewBusinessCard = () => {
     if (!activeFirmId) return;
     setCardDraft(createDefaultBusinessCardDraft(profile, activeFirmId));
+    setIsCardDirty(false);
     showToast('Ready for a new business card', 'info');
   };
 
@@ -1461,6 +1506,7 @@ function AppContent() {
       ...prev,
       services: activeFirm.services.map((s) => s.label).slice(0, 6),
     }));
+    setIsCardDirty(true);
     showToast('Services reset to firm defaults', 'info');
   };
 
@@ -1484,6 +1530,7 @@ function AppContent() {
         return next.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
       });
       setCardDraft(saved);
+      setIsCardDirty(false);
       showToast(`Saved card "${saved.label}"`);
     } catch (err) {
       console.error(err);
@@ -1495,6 +1542,7 @@ function AppContent() {
 
   const handleOpenSavedBusinessCard = (card: SavedBusinessCard) => {
     setCardDraft({ ...card });
+    setIsCardDirty(false);
     showToast(`Opened "${card.label}"`, 'info');
   };
 
@@ -1506,6 +1554,7 @@ function AppContent() {
       createdAtMs: undefined,
       updatedAtMs: undefined,
     });
+    setIsCardDirty(true);
     showToast('Duplicated card draft — click Save Card to keep it', 'info');
   };
 
@@ -1516,6 +1565,7 @@ function AppContent() {
       setBusinessCards((prev) => prev.filter((c) => c.id !== card.id));
       if (cardDraft.id === card.id) {
         setCardDraft(createDefaultBusinessCardDraft(profile, activeFirmId));
+        setIsCardDirty(false);
       }
       showToast(`Deleted "${card.label}"`, 'info');
     } catch (err) {
@@ -1651,7 +1701,7 @@ function AppContent() {
   ) => {
     setIsExportingCard(true);
     try {
-      await printSheet25Pdf({
+      const mode = await printSheet25Pdf({
         frontNode: cardSheetFrontExportRef.current || cardFrontExportRef.current,
         backNode: cardSheetBackExportRef.current || cardBackExportRef.current,
         orientation,
@@ -1659,6 +1709,9 @@ function AppContent() {
         sideMode,
         title: `${cardDraft.businessName || activeFirm.name} - 18x12 25-Up Cards`,
       });
+      if (mode === 'blocked') {
+        showToast('Print dialog was blocked by browser — tap Download 18×12" PDF to print.', 'info');
+      }
     } catch (err) {
       console.error(err);
       showToast('Could not open 18×12" print preview.', 'error');
@@ -2251,7 +2304,7 @@ function AppContent() {
           <div className="flex-1 min-h-0 flex flex-col">
             <ReceiptsView
               receiptDraft={receiptDraft}
-              onDraftChange={setReceiptDraft}
+              onDraftChange={handleReceiptDraftChange}
               receipts={receipts}
               bills={savedBills}
               customers={customers}
@@ -2295,6 +2348,8 @@ function AppContent() {
           <div className="flex-1 min-h-0 flex flex-col">
             <BusinessCardsView
               firm={activeFirm}
+              profile={profile}
+              customers={customers}
               draft={cardDraft}
               savedCards={businessCards}
               isSaving={isSavingCard}
@@ -2303,7 +2358,7 @@ function AppContent() {
               backExportRef={cardBackExportRef}
               sheetFrontExportRef={cardSheetFrontExportRef}
               sheetBackExportRef={cardSheetBackExportRef}
-              onChangeDraft={setCardDraft}
+              onChangeDraft={handleCardDraftChange}
               onNewCard={handleNewBusinessCard}
               onResetServices={handleResetCardServices}
               onSaveCard={handleSaveBusinessCard}
@@ -2316,6 +2371,7 @@ function AppContent() {
               onExportSheet25Pdf={handleExportCardSheet25Pdf}
               onPrintSheet25={handlePrintCardSheet25}
               onNotify={showToast}
+              onShowWhatsAppBanner={setWhatsAppBanner}
             />
           </div>
         )}
@@ -2503,8 +2559,9 @@ function AppContent() {
             <div>
               <h3 className="text-sm font-bold text-slate-900">Unsaved changes</h3>
               <p className="text-xs text-slate-600 mt-1">
-                Your current bill draft for <strong>{activeFirm.name}</strong> has unsaved edits.
-                Discard them and switch firms?
+                Your current{' '}
+                {isDirty ? 'bill' : isReceiptDirty ? 'receipt' : 'business card'} draft for{' '}
+                <strong>{activeFirm.name}</strong> has unsaved edits. Discard them and switch firms?
               </p>
             </div>
             <div className="flex items-center justify-end gap-2">

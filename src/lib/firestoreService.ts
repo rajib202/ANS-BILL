@@ -1905,7 +1905,7 @@ export async function saveWorkspaceReceipt(
         ? doc(db, 'workspaces', workspaceId, 'bills', targetBillId)
         : null;
       const prevBillRef =
-        isEditing && prevLinkedBillId && prevLinkedBillId !== targetBillId
+        isEditing && prevLinkedBillId && prevLinkedBillId !== linkedBillId
           ? doc(db, 'workspaces', workspaceId, 'bills', prevLinkedBillId)
           : null;
 

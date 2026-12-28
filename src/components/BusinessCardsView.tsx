@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Copy,
+  CreditCard,
   Download,
   FileText,
   Grid3x3,
   ImagePlus,
   Loader2,
+  Mail,
   Plus,
   RotateCcw,
   Save,
@@ -15,12 +17,14 @@ import {
 } from 'lucide-react';
 import {
   BusinessCardDraft,
+  BusinessProfile,
   CardCutGuideMode,
   CardLayoutMode,
   CardPrintOrientation,
   CardSheetSideMode,
   CardSideView,
   SavedBusinessCard,
+  SavedCustomer,
 } from '../types/billing';
 import { FirmConfig } from '../lib/firms';
 import { joinAddressLines, splitAddressLines } from '../lib/addressLines';
@@ -38,10 +42,13 @@ import {
 import { getServiceIcon } from '../lib/serviceIcons';
 import { BusinessCardFace } from './BusinessCardFace';
 import { CardSheet25Modal } from './CardSheet25Modal';
+import { EnvelopeStudioView } from './EnvelopeStudioView';
 import { SwipeCarousel } from './SwipeCarousel';
 
 interface BusinessCardsViewProps {
   firm: FirmConfig;
+  profile?: BusinessProfile;
+  customers?: SavedCustomer[];
   draft: BusinessCardDraft;
   savedCards: SavedBusinessCard[];
   isSaving: boolean;
@@ -71,12 +78,15 @@ interface BusinessCardsViewProps {
     sideMode: CardSheetSideMode
   ) => Promise<void>;
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
+  onShowWhatsAppBanner?: (banner: { billNumber: string; url: string; filename: string }) => void;
 }
 
 type CardEditorPane = 'design' | 'details' | 'services' | 'saved';
 
 export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
   firm,
+  profile,
+  customers = [],
   draft,
   savedCards,
   isSaving,
@@ -98,7 +108,9 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
   onExportSheet25Pdf,
   onPrintSheet25,
   onNotify,
+  onShowWhatsAppBanner,
 }) => {
+  const [studioView, setStudioView] = useState<'cards' | 'envelopes'>('cards');
   const [pane, setPane] = useState<CardEditorPane>('design');
   const [mobileMode, setMobileMode] = useState<'edit' | 'preview'>('edit');
   const cardSideMode: CardLayoutMode =
@@ -136,6 +148,7 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
   const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    if (studioView !== 'cards') return;
     const el = previewAreaRef.current;
     if (!el) return;
     const recalc = () => {
@@ -147,7 +160,7 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
     const ro = new ResizeObserver(recalc);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [sideView, mobileMode]);
+  }, [sideView, mobileMode, studioView]);
 
   const updateField = <K extends keyof BusinessCardDraft>(
     key: K,
@@ -224,8 +237,56 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
   const activeSideForSingleAction: 'front' | 'back' = sideView === 'back' ? 'back' : 'front';
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#f4f7fa] lg:px-6 lg:py-4">
-      <div className="flex-1 flex flex-col lg:grid lg:grid-cols-2 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-full lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden">
+    <div className="flex flex-col flex-1 min-h-0 overflow-hidden print:overflow-visible bg-[#f4f7fa]">
+      {/* Sub-view Bar: Visiting Cards vs Envelope Studio */}
+      <div className="no-print bg-white border-b border-slate-200 shrink-0">
+        <div className="max-w-[1380px] mx-auto w-full px-3 sm:px-6 py-2 flex items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg shrink-0">
+            <button
+              type="button"
+              onClick={() => setStudioView('cards')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                studioView === 'cards'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Visiting Cards
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioView('envelopes')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                studioView === 'envelopes'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Mail className="w-3.5 h-3.5" />
+              Envelope Studio
+            </button>
+          </div>
+
+          <div className="hidden sm:block text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+            {studioView === 'envelopes'
+              ? 'DL · C5 · C4 · C6 · #10 Direct Print'
+              : '3.5 × 2.0 in & 12 × 18" 25-Up Press Sheet'}
+          </div>
+        </div>
+      </div>
+
+      {studioView === 'envelopes' ? (
+        <EnvelopeStudioView
+          firm={firm}
+          profile={profile}
+          customers={customers}
+          onNotify={onNotify}
+          onShowWhatsAppBanner={onShowWhatsAppBanner}
+        />
+      ) : (
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden lg:px-6 lg:py-4">
+          <div className="flex-1 flex flex-col lg:grid lg:grid-cols-2 min-h-0 w-full lg:max-w-[1380px] lg:mx-auto lg:h-full lg:bg-white lg:rounded-xl lg:border lg:border-slate-200 lg:shadow-[0_12px_32px_-20px_rgba(15,23,42,0.22)] lg:overflow-hidden">
         {/* Mobile Edit / Preview Switch */}
         <div className="lg:hidden px-3 py-2 bg-white border-b border-slate-200 flex items-center justify-center shrink-0">
           <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
@@ -1137,6 +1198,8 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
         onPrintSheet={() => onPrintSheet25(orientation, cutGuide, sideMode)}
         isBusy={isExporting}
       />
+        </div>
+      )}
     </div>
   );
 };

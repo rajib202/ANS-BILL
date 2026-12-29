@@ -252,6 +252,22 @@ export type CardTextColorKey =
 
 export type CardTextColors = Partial<Record<CardTextColorKey, string>>;
 
+export type CardContainerScaleKey =
+  | 'logoScale'
+  | 'photosScale'
+  | 'headerScale'
+  | 'servicesBoxScale'
+  | 'contactsBoxScale';
+
+export type CardContainerScales = Partial<Record<CardContainerScaleKey, number>>;
+
+export type CardSpacingKey =
+  | 'cardPaddingPx'
+  | 'sectionGapPx'
+  | 'serviceGapPx';
+
+export type CardSpacingConfig = Partial<Record<CardSpacingKey, number>>;
+
 export interface CardStyleConfig {
   fontFamily: CardFontFamilyId;
   titleScale: number;
@@ -268,6 +284,8 @@ export interface CardStyleConfig {
   lineSizesPx?: CardLineSizesPx;
   textColors?: CardTextColors;
   matchIconsToText?: boolean;
+  containerScales?: CardContainerScales;
+  spacing?: CardSpacingConfig;
 }
 
 export type CardPrintOrientation = 'landscape-18x12' | 'portrait-12x18';

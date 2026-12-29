@@ -490,7 +490,25 @@
                 "backColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               }
             },
-            "matchIconsToText": { "type": "boolean" }
+            "matchIconsToText": { "type": "boolean" },
+            "containerScales": {
+              "type": "object",
+              "properties": {
+                "logoScale": { "type": "number", "minimum": 0.55, "maximum": 1.65 },
+                "photosScale": { "type": "number", "minimum": 0.6, "maximum": 1.5 },
+                "headerScale": { "type": "number", "minimum": 0.75, "maximum": 1.35 },
+                "servicesBoxScale": { "type": "number", "minimum": 0.7, "maximum": 1.35 },
+                "contactsBoxScale": { "type": "number", "minimum": 0.75, "maximum": 1.35 }
+              }
+            },
+            "spacing": {
+              "type": "object",
+              "properties": {
+                "cardPaddingPx": { "type": "number", "minimum": 6, "maximum": 26 },
+                "sectionGapPx": { "type": "number", "minimum": 1, "maximum": 16 },
+                "serviceGapPx": { "type": "number", "minimum": 1, "maximum": 18 }
+              }
+            }
           }
         },
         "createdByEmail": { "type": "string", "maxLength": 120 },

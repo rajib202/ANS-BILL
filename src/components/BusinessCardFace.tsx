@@ -24,10 +24,35 @@ function measureElementOverflowRatio(el: HTMLElement): number {
   if (el.scrollWidth > cw + 1.5) {
     maxRatio = Math.max(maxRatio, el.scrollWidth / cw);
   }
-  for (let i = 0; i < el.children.length; i++) {
-    const child = el.children[i] as HTMLElement;
+  const parentRect = el.getBoundingClientRect();
+  const children = Array.from(el.children) as HTMLElement[];
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    const cr = child.getBoundingClientRect();
     if (child.scrollHeight > ch + 1.5) {
       maxRatio = Math.max(maxRatio, child.scrollHeight / ch);
+    }
+    if (cr.top < parentRect.top - 1.5 || cr.bottom > parentRect.bottom + 1.5) {
+      maxRatio = Math.max(maxRatio, 1.08);
+    }
+  }
+  if (
+    el.dataset.cardZone === 'services-grid' ||
+    el.dataset.cardZone === 'services-inline' ||
+    el.dataset.cardZone === 'contacts'
+  ) {
+    for (let i = 0; i < children.length; i++) {
+      const rA = children[i].getBoundingClientRect();
+      if (rA.width < 1 || rA.height < 1) continue;
+      for (let j = i + 1; j < children.length; j++) {
+        const rB = children[j].getBoundingClientRect();
+        if (rB.width < 1 || rB.height < 1) continue;
+        const overlapX = Math.min(rA.right, rB.right) - Math.max(rA.left, rB.left);
+        const overlapY = Math.min(rA.bottom, rB.bottom) - Math.max(rA.top, rB.top);
+        if (overlapX > 1.2 && overlapY > 1.2) {
+          maxRatio = Math.max(maxRatio, 1.12);
+        }
+      }
     }
   }
   return maxRatio;
@@ -165,6 +190,16 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
   );
   const activeFontCss = getCardFontCss(styleCfg.fontFamily);
   const lineSizes = styleCfg.lineSizesPx || {};
+  const cScales = styleCfg.containerScales || {};
+  const logoScale = cScales.logoScale ?? 1;
+  const photosScale = cScales.photosScale ?? 1;
+  const headerScale = cScales.headerScale ?? 1;
+  const servicesBoxScale = cScales.servicesBoxScale ?? 1;
+  const contactsBoxScale = cScales.contactsBoxScale ?? 1;
+  const spCfg = styleCfg.spacing || {};
+  const customPadPx = spCfg.cardPaddingPx;
+  const customSectionGapPx = spCfg.sectionGapPx;
+  const customServiceGapPx = spCfg.serviceGapPx;
 
   const cardRootRef = useRef<HTMLDivElement | null>(null);
   const setComposedRef = useCallback(
@@ -183,7 +218,16 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts) return;
     let alive = true;
-    void document.fonts.ready.then(() => {
+    const families = activeFontCss
+      .split(',')
+      .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+      .filter(Boolean);
+    const primeLoads = families[0]
+      ? ['400', '500', '600', '700'].map((w) =>
+          document.fonts.load(`${w} 14px "${families[0]}"`).catch(() => [])
+        )
+      : [];
+    void Promise.allSettled([document.fonts.ready, ...primeLoads]).then(() => {
       if (alive) setFontTick((t) => t + 1);
     });
     const onDone = () => {
@@ -194,7 +238,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       alive = false;
       document.fonts.removeEventListener?.('loadingdone', onDone);
     };
-  }, [styleCfg.fontFamily]);
+  }, [styleCfg.fontFamily, activeFontCss]);
 
   const layoutKey = useMemo(
     () =>
@@ -278,24 +322,164 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     `${fitScale < 1 ? Math.max(5, Math.round(val * fitScale * 10) / 10) : val}px`;
 
   const pxTagline = (base: number) =>
-    scalePx(lineSizes.taglinePx ?? Math.round(base * styleCfg.titleScale * 10) / 10);
+    scalePx(
+      lineSizes.taglinePx ??
+        Math.round(base * styleCfg.titleScale * headerScale * 10) / 10
+    );
   const pxProprietor = (base: number) =>
-    scalePx(lineSizes.proprietorPx ?? Math.round(base * styleCfg.nameScale * 10) / 10);
+    scalePx(
+      lineSizes.proprietorPx ??
+        Math.round(base * styleCfg.nameScale * contactsBoxScale * 10) / 10
+    );
   const pxRole = (base: number) =>
-    scalePx(lineSizes.rolePx ?? Math.round(base * styleCfg.nameScale * 10) / 10);
+    scalePx(
+      lineSizes.rolePx ??
+        Math.round(base * styleCfg.nameScale * contactsBoxScale * 10) / 10
+    );
   const pxPhone = (base: number) =>
-    scalePx(lineSizes.phonePx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+    scalePx(
+      lineSizes.phonePx ??
+        Math.round(base * styleCfg.contactScale * contactsBoxScale * 10) / 10
+    );
   const pxEmail = (base: number) =>
-    scalePx(lineSizes.emailPx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+    scalePx(
+      lineSizes.emailPx ??
+        Math.round(base * styleCfg.contactScale * contactsBoxScale * 10) / 10
+    );
   const pxWebsite = (base: number) =>
-    scalePx(lineSizes.websitePx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+    scalePx(
+      lineSizes.websitePx ??
+        Math.round(base * styleCfg.contactScale * contactsBoxScale * 10) / 10
+    );
   const pxAddress = (base: number) =>
-    scalePx(lineSizes.addressPx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
+    scalePx(
+      lineSizes.addressPx ??
+        Math.round(base * styleCfg.contactScale * contactsBoxScale * 10) / 10
+    );
   const pxGstin = (base: number) =>
-    scalePx(lineSizes.gstinPx ?? Math.round(base * styleCfg.contactScale * 10) / 10);
-  const pxBackHeading = (base: number) => scalePx(lineSizes.backHeadingPx ?? base);
+    scalePx(
+      lineSizes.gstinPx ??
+        Math.round(base * styleCfg.contactScale * contactsBoxScale * 10) / 10
+    );
+  const pxBackHeading = (base: number) =>
+    scalePx(
+      lineSizes.backHeadingPx ?? Math.round(base * headerScale * 10) / 10
+    );
   const pxServices = (base: number) =>
-    scalePx(lineSizes.servicesPx ?? Math.round(base * styleCfg.servicesScale * 10) / 10);
+    scalePx(
+      lineSizes.servicesPx ??
+        Math.round(base * styleCfg.servicesScale * servicesBoxScale * 10) / 10
+    );
+
+  // Spacing & Container style builders
+  const shellPadStyle = (baseX: number, baseY: number): React.CSSProperties => {
+    if (customPadPx === undefined) return {};
+    const ratio = baseX > 0 ? baseY / baseX : 1;
+    const py = Math.max(4, Math.round(customPadPx * ratio * 10) / 10);
+    return {
+      paddingLeft: `${customPadPx}px`,
+      paddingRight: `${customPadPx}px`,
+      paddingTop: `${py}px`,
+      paddingBottom: `${py}px`,
+    };
+  };
+
+  const dividerGapStyle = (): React.CSSProperties | undefined =>
+    customSectionGapPx !== undefined
+      ? { marginTop: `${customSectionGapPx}px`, marginBottom: `${customSectionGapPx}px` }
+      : undefined;
+
+  const middleGapStyle = (): React.CSSProperties | undefined =>
+    customSectionGapPx !== undefined
+      ? {
+          marginTop: `${Math.max(1, Math.round(customSectionGapPx * 0.5 * 10) / 10)}px`,
+          marginBottom: `${Math.max(1, Math.round(customSectionGapPx * 0.5 * 10) / 10)}px`,
+        }
+      : undefined;
+
+  const footerGapStyle = (): React.CSSProperties | undefined =>
+    customSectionGapPx !== undefined
+      ? { paddingTop: `${Math.max(2, customSectionGapPx)}px` }
+      : undefined;
+
+  const frontInlineServicesGapStyle = (): React.CSSProperties | undefined =>
+    customSectionGapPx !== undefined
+      ? {
+          marginTop: `${Math.max(2, Math.round(customSectionGapPx * 0.8 * 10) / 10)}px`,
+          paddingTop: `${Math.max(2, Math.round(customSectionGapPx * 0.8 * 10) / 10)}px`,
+        }
+      : undefined;
+
+  const headerContainerBoxStyle = (base?: React.CSSProperties): React.CSSProperties | undefined => {
+    if (headerScale === 1) return base;
+    return {
+      ...(base || {}),
+      gap: `${Math.round(9 * headerScale * 10) / 10}px`,
+      paddingTop: headerScale > 1 ? `${Math.round((headerScale - 1) * 8 * 10) / 10}px` : undefined,
+      paddingBottom: headerScale > 1 ? `${Math.round((headerScale - 1) * 8 * 10) / 10}px` : undefined,
+    };
+  };
+
+  const servicesGridStyle = (
+    defaultColGap: number,
+    defaultRowGap: number,
+    extra?: React.CSSProperties
+  ): React.CSSProperties => {
+    const rowGap = fitTight
+      ? Math.min(3, customServiceGapPx ?? defaultRowGap)
+      : (customServiceGapPx ?? defaultRowGap);
+    const colGap = fitTight
+      ? Math.min(
+          6.5,
+          customServiceGapPx !== undefined
+            ? Math.round(customServiceGapPx * 1.2 * 10) / 10
+            : defaultColGap
+        )
+      : customServiceGapPx !== undefined
+      ? Math.round(customServiceGapPx * 1.2 * 10) / 10
+      : defaultColGap;
+    return {
+      ...(extra || {}),
+      rowGap: `${rowGap}px`,
+      columnGap: `${colGap}px`,
+      gridAutoRows: 'max-content',
+      ...(servicesBoxScale < 0.99
+        ? {
+            maxWidth: `${Math.round(servicesBoxScale * 100)}%`,
+            marginLeft: 'auto',
+            marginRight: 'auto',
+          }
+        : {}),
+    };
+  };
+
+  const servicesTileStyle = (base?: React.CSSProperties): React.CSSProperties | undefined => {
+    if (servicesBoxScale === 1 && !base) return undefined;
+    if (servicesBoxScale === 1) return base;
+    const px = Math.max(4, Math.round(8 * servicesBoxScale * 10) / 10);
+    const py = fitTight ? 3 : Math.max(3, Math.round(6 * servicesBoxScale * 10) / 10);
+    return {
+      ...(base || {}),
+      paddingLeft: `${px}px`,
+      paddingRight: `${px}px`,
+      paddingTop: `${py}px`,
+      paddingBottom: `${py}px`,
+      gap: `${Math.max(4, Math.round(6.5 * servicesBoxScale * 10) / 10)}px`,
+    };
+  };
+
+  const svcIconPx = (basePx: number) =>
+    `${Math.max(8, Math.round(basePx * servicesBoxScale * (fitScale < 1 ? fitScale : 1) * 10) / 10)}px`;
+
+  const photoBoxFlexStyle = (baseBorder?: React.CSSProperties): React.CSSProperties => ({
+    ...(baseBorder || {}),
+    ...(photosScale !== 1
+      ? {
+          minHeight: `${Math.max(18, Math.round(34 * photosScale))}px`,
+          maxHeight: photosScale < 1 ? `${Math.round(110 * photosScale)}px` : undefined,
+        }
+      : {}),
+  });
   const textColors = styleCfg.textColors || {};
   const matchIcons = styleCfg.matchIconsToText === true;
   const brandHex = textColors.brandColor;
@@ -481,7 +665,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     const len = Math.max(8, displayName.length);
     const widthFit = availWidthPx / (len * 0.56);
     const clamped = Math.max(minBasePx, Math.min(maxPx, widthFit));
-    const scaled = Math.max(9.5, Math.min(44, clamped * styleCfg.titleScale));
+    const scaled = Math.max(9.5, Math.min(44, clamped * styleCfg.titleScale * headerScale));
     return scalePx(Math.round(scaled * 2) / 2);
   };
 
@@ -491,16 +675,17 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     radius = 6
   ) => {
     if (!card.showLogo) return null;
+    const scaledSz = Math.round(Math.max(18, Math.min(110, size * logoScale)));
     const isDcgDefault = firm.id === 'dcg' && !card.customLogoDataUrl;
     const isAquaDefault = firm.id === 'aqua-pets' && !card.customLogoDataUrl;
     const isProkritDefault = firm.id === 'prokrit' && !card.customLogoDataUrl;
-    const boxWidth = isDcgDefault ? Math.round(size * 1.95) : size;
+    const boxWidth = isDcgDefault ? Math.round(scaledSz * 1.95) : scaledSz;
 
     if (frame === 'bare' || isProkritDefault) {
       return (
         <div
           className="shrink-0 overflow-hidden flex items-center justify-center"
-          style={{ width: `${boxWidth}px`, height: `${size}px`, borderRadius: `${radius}px` }}
+          style={{ width: `${boxWidth}px`, height: `${scaledSz}px`, borderRadius: `${radius}px` }}
         >
           <CardImg src={logoSrc} alt={`${displayName} logo`} className="w-full h-full object-contain block" />
         </div>
@@ -521,7 +706,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         className="shrink-0 overflow-hidden flex items-center justify-center bg-white"
         style={{
           width: `${boxWidth}px`,
-          height: `${size}px`,
+          height: `${scaledSz}px`,
           borderRadius: `${radius}px`,
           padding: isDcgDefault ? '2.5px 4px' : isAquaDefault ? '1.5px' : '3px',
           border: borderStyle,
@@ -545,7 +730,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       const baseWordmarkPx =
         lineSizes.businessNamePx !== undefined
           ? lineSizes.businessNamePx
-          : Math.round(opts.wordmarkHeightPx * styleCfg.titleScale * 10) / 10;
+          : Math.round(opts.wordmarkHeightPx * styleCfg.titleScale * headerScale * 10) / 10;
       return (
         <DcgWordmark
           surface={opts.surface}
@@ -685,20 +870,27 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               : `1px solid ${hexAlpha(accent, 0.14)}`,
         }
       : undefined;
-    const rowGap = compact
+    const baseRowGap = compact
       ? isSheetRatio
-        ? 'space-y-[3.8px]'
-        : 'space-y-[2.5px]'
+        ? 3.8
+        : 2.5
       : isSheetRatio
-      ? 'space-y-[6px]'
-      : 'space-y-[4.5px]';
+      ? 6
+      : 4.5;
+    const effContactGap = fitTight
+      ? 1.5
+      : customSectionGapPx !== undefined
+      ? Math.max(1.5, Math.round(customSectionGapPx * 0.6 * contactsBoxScale * 10) / 10)
+      : Math.round(baseRowGap * contactsBoxScale * 10) / 10;
     const baseFontPx = compact ? (isSheetRatio ? 11.4 : 10.6) : isSheetRatio ? 12.6 : 11.6;
+    const chipSizePx = Math.round((compact ? 16 : 18) * contactsBoxScale * 10) / 10;
     const chipCls = iconBg
-      ? compact
-        ? 'w-[16px] h-[16px] rounded-[4px] flex items-center justify-center shrink-0 mt-[0.5px]'
-        : 'w-[18px] h-[18px] rounded-[4px] flex items-center justify-center shrink-0 mt-[0.5px]'
+      ? 'rounded-[4px] flex items-center justify-center shrink-0 mt-[0.5px]'
       : 'flex items-center justify-center shrink-0 mt-[1.5px]';
-    const iconCls = compact ? 'w-[10.5px] h-[10.5px]' : 'w-[11.5px] h-[11.5px]';
+    const chipBoxStyle: React.CSSProperties | undefined = iconBg
+      ? { ...icBgStyle, width: `${chipSizePx}px`, height: `${chipSizePx}px` }
+      : undefined;
+    const icDimPx = `${Math.round((compact ? 10.5 : 11.5) * contactsBoxScale * 10) / 10}px`;
 
     const resolvedIcColor = matchIcons && contactHex ? contactHex : icColor;
     const rowStyle = (sz: string): React.CSSProperties =>
@@ -707,16 +899,20 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     return (
       <div
         data-card-zone="contacts"
-        className={rowGap}
-        style={{ lineHeight: fitTight ? '1.18' : '1.24' }}
+        className="flex flex-col"
+        style={{
+          rowGap: `${effContactGap}px`,
+          lineHeight: fitTight ? '1.18' : '1.24',
+          ...(contactsBoxScale < 0.99 ? { maxWidth: `${Math.round(contactsBoxScale * 100)}%` } : {}),
+        }}
       >
         {(displayPhone || displayAltPhone) && (
           <div
             className={`flex items-start gap-[6px] font-semibold ${textColor} tabular-nums min-w-0`}
             style={rowStyle(pxPhone(baseFontPx))}
           >
-            <span className={chipCls} style={icBgStyle}>
-              <Phone className={iconCls} style={{ color: resolvedIcColor }} />
+            <span className={chipCls} style={chipBoxStyle}>
+              <Phone style={{ width: icDimPx, height: icDimPx, color: resolvedIcColor }} />
             </span>
             <span className="block min-w-0 flex-1 whitespace-normal break-words">
               {displayPhone}
@@ -729,8 +925,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             className={`flex items-start gap-[6px] font-medium ${subColor} min-w-0`}
             style={rowStyle(pxEmail(baseFontPx))}
           >
-            <span className={chipCls} style={icBgStyle}>
-              <Mail className={iconCls} style={{ color: resolvedIcColor }} />
+            <span className={chipCls} style={chipBoxStyle}>
+              <Mail style={{ width: icDimPx, height: icDimPx, color: resolvedIcColor }} />
             </span>
             <span className="block min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]">
               {displayEmail}
@@ -742,8 +938,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             className={`flex items-start gap-[6px] font-medium ${subColor} min-w-0`}
             style={rowStyle(pxWebsite(baseFontPx))}
           >
-            <span className={chipCls} style={icBgStyle}>
-              <Globe className={iconCls} style={{ color: resolvedIcColor }} />
+            <span className={chipCls} style={chipBoxStyle}>
+              <Globe style={{ width: icDimPx, height: icDimPx, color: resolvedIcColor }} />
             </span>
             <span className="block min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]">
               {displayWebsite}
@@ -755,8 +951,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             className={`flex items-start gap-[6px] font-medium ${subColor} min-w-0`}
             style={rowStyle(pxAddress(baseFontPx))}
           >
-            <span className={chipCls} style={icBgStyle}>
-              <MapPin className={iconCls} style={{ color: resolvedIcColor }} />
+            <span className={chipCls} style={chipBoxStyle}>
+              <MapPin style={{ width: icDimPx, height: icDimPx, color: resolvedIcColor }} />
             </span>
             <div className="flex flex-col min-w-0 flex-1" style={{ lineHeight: '1.22' }}>
               {addressLines.map((line, i) => (
@@ -795,15 +991,25 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         : accent;
 
     const resolvedSvcIc = svcIconColor(iconColor);
+    const inlineRowGap = fitTight
+      ? 2
+      : Math.max(2, Math.round((customServiceGapPx ?? 5.5) * 0.65 * 10) / 10);
+    const inlineColGap = fitTight
+      ? 6.5
+      : Math.max(5, Math.round((customServiceGapPx ?? 7.5) * 1.05 * 10) / 10);
+    const inlineIcPx = svcIconPx(10.5);
 
     return (
       <div
         data-card-zone="services-inline"
-        className={`flex flex-wrap items-start gap-x-[8px] gap-y-[3.5px] font-semibold ${textCls}`}
+        className={`flex flex-wrap items-start font-semibold ${textCls}`}
         style={{
           fontSize: pxServices(isSheetRatio ? 10.6 : 9.6),
           lineHeight: fitTight ? '1.18' : '1.24',
+          rowGap: `${inlineRowGap}px`,
+          columnGap: `${inlineColGap}px`,
           color: backHex || undefined,
+          ...(servicesBoxScale < 0.99 ? { maxWidth: `${Math.round(servicesBoxScale * 100)}%` } : {}),
         }}
       >
         {activeServices.map((svc, idx) => {
@@ -814,11 +1020,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               className="flex items-start gap-[3.5px] max-w-full min-w-0"
             >
               <Icon
-                className="w-[10.5px] h-[10.5px] shrink-0 mt-[1.5px]"
-                style={{ color: resolvedSvcIc }}
+                className="shrink-0 mt-[1.5px]"
+                style={{ width: inlineIcPx, height: inlineIcPx, color: resolvedSvcIc }}
                 strokeWidth={2.3}
               />
-              <span className="min-w-0 whitespace-normal break-words [overflow-wrap:anywhere]">{svc}</span>
+              <span className="block min-w-0 whitespace-normal break-words [overflow-wrap:anywhere]">{svc}</span>
             </div>
           );
         })}
@@ -828,9 +1034,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
   const renderPhotoStrip = (heightVal: number, dividerColor = '#ffffff') => {
     if (!showPhotos) return null;
+    const scaledH = Math.round(Math.max(22, Math.min(135, heightVal * photosScale)));
     if (galleryPhotos.length === 1) {
       return (
-        <div className="w-full overflow-hidden shrink-0" style={{ height: `${heightVal}px` }}>
+        <div className="w-full overflow-hidden shrink-0" style={{ height: `${scaledH}px` }}>
           <CardImg src={galleryPhotos[0]} alt={displayName} className="w-full h-full object-cover block" />
         </div>
       );
@@ -839,7 +1046,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       <div
         className="w-full grid shrink-0 overflow-hidden"
         style={{
-          height: `${heightVal}px`,
+          height: `${scaledH}px`,
           gridTemplateColumns: `repeat(${galleryPhotos.length}, minmax(0, 1fr))`,
           gap: '2px',
           backgroundColor: dividerColor,
@@ -869,12 +1076,20 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
   };
 
   const dragPropsHeader = {
-    style: getOffsetStyle('header'),
+    style: headerContainerBoxStyle(getOffsetStyle('header')),
     title: interactiveDrag ? 'Drag to reposition header' : undefined,
     ...makeDragHandlers('header'),
   };
   const dragPropsBody = {
-    style: getOffsetStyle('body'),
+    style: getOffsetStyle(
+      'body',
+      contactsBoxScale !== 1
+        ? {
+            gap: `${Math.round(3.5 * contactsBoxScale * 10) / 10}px`,
+            ...(contactsBoxScale < 0.99 ? { maxWidth: `${Math.round(contactsBoxScale * 100)}%` } : {}),
+          }
+        : undefined
+    ),
     title: interactiveDrag ? 'Drag to reposition details' : undefined,
     ...makeDragHandlers('body'),
   };
@@ -943,8 +1158,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     // =========================================================================
     if (card.templateId === 'executive-split') {
       if (side === 'front') {
-        const rightColW = isSheetRatio ? 142 : 132;
-        const headerAvailW = showPhotos ? widthPx - (rightColW + 96) : widthPx - 114;
+        const logoSz = isSheetRatio ? 50 : 45;
+        const rightColW = Math.round((isSheetRatio ? 142 : 132) * photosScale);
+        const headerAvailW = showPhotos
+          ? widthPx - (rightColW + Math.round(logoSz * logoScale) + 46)
+          : widthPx - (Math.round(logoSz * logoScale) + 64);
         const qrSize = showPhotos ? (isSheetRatio ? 82 : 74) : isSheetRatio ? 86 : 78;
         return (
           <div
@@ -960,14 +1178,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               <div className="absolute inset-y-0 right-0 w-[1.5px] bg-white/35" />
             </div>
 
-            <div className="flex-1 min-w-0 flex flex-col px-[15px] py-[10px] relative">
+            <div className="flex-1 min-w-0 flex flex-col px-[15px] py-[10px] relative" style={shellPadStyle(15, 10)}>
               <div
                 className="absolute top-0 left-0 right-0 h-[2px]"
                 style={{ background: `linear-gradient(90deg, ${accent} 0%, transparent 80%)` }}
               />
               {/* Header */}
               <div className="flex items-center gap-[9px] shrink-0" {...dragPropsHeader}>
-                {renderLogo(isSheetRatio ? 50 : 45, 'subtle', 8)}
+                {renderLogo(logoSz, 'subtle', 8)}
                 <div className="min-w-0 flex-1">
                   {renderBrandTitle({
                     surface: 'light-surface',
@@ -990,7 +1208,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               <div
                 data-card-zone="divider"
                 className="h-[1px] w-full my-[5px] shrink-0"
-                style={{ background: `linear-gradient(90deg, ${accent} 0%, ${hexAlpha(accent, 0.25)} 50%, #e2e8f0 100%)` }}
+                style={{
+                  background: `linear-gradient(90deg, ${accent} 0%, ${hexAlpha(accent, 0.25)} 50%, #e2e8f0 100%)`,
+                  ...dividerGapStyle(),
+                }}
               />
 
               {/* Proprietor + Contacts */}
@@ -1020,7 +1241,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div className="mt-[4px] pt-[4px] border-t shrink-0" style={{ borderColor: accentBorder }}>
+                <div
+                  className="mt-[4px] pt-[4px] border-t shrink-0"
+                  style={{ borderColor: accentBorder, ...frontInlineServicesGapStyle() }}
+                >
                   {renderServicesInline('light')}
                 </div>
               )}
@@ -1028,6 +1252,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
             {showPhotos && (
               <div
+                data-card-photo-box=""
                 className="h-full shrink-0 flex flex-col justify-between p-[9px] relative"
                 style={{
                   width: `${rightColW}px`,
@@ -1072,13 +1297,19 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       return (
         <div
           className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[15px] text-white"
-          style={{ background: `linear-gradient(135deg, ${accentDeep} 0%, ${accentDark} 50%, ${accent} 100%)` }}
+          style={{
+            background: `linear-gradient(135deg, ${accentDeep} 0%, ${accentDark} 50%, ${accent} 100%)`,
+            ...shellPadStyle(15, 15),
+          }}
         >
           <svg className="absolute -right-[40px] -top-[40px] w-[190px] h-[190px] pointer-events-none" viewBox="0 0 190 190" aria-hidden="true">
             <circle cx="95" cy="95" r="88" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
             <circle cx="95" cy="95" r="62" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
           </svg>
-          <div className="relative z-10 flex items-center justify-between gap-3 pb-[8px] border-b border-white/25 shrink-0">
+          <div
+            className="relative z-10 flex items-center justify-between gap-3 pb-[8px] border-b border-white/25 shrink-0"
+            style={headerContainerBoxStyle()}
+          >
             <div className="flex items-center gap-[9px] min-w-0 flex-1">
               {renderLogo(40, 'white', 7)}
               <div className="min-w-0 flex-1">
@@ -1087,7 +1318,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   wordmarkHeightPx: 14,
                   align: 'left',
                   fallbackClassName: 'font-bold uppercase tracking-wide leading-[1.08]',
-                  fallbackStyle: { fontSize: fittedTitlePx(16.5, widthPx - 160, 12.5) },
+                  fallbackStyle: { fontSize: fittedTitlePx(16.5, widthPx - (Math.round(40 * logoScale) + 120), 12.5) },
                 })}
                 <div
                   className="uppercase tracking-[0.14em] text-white/85 font-semibold mt-[2.5px] whitespace-normal break-words"
@@ -1100,8 +1331,12 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             {renderQr(isSheetRatio ? 72 : 66, 'dark')}
           </div>
 
-          <div data-card-zone="middle" className="relative z-10 flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[10px] gap-y-[7px] py-[4px]">
+          <div
+            data-card-zone="middle"
+            className="relative z-10 flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]"
+            style={middleGapStyle()}
+          >
+            <div data-card-zone="services-grid" className="grid grid-cols-2 py-[4px]" style={servicesGridStyle(10, 7)}>
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
@@ -1109,13 +1344,24 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                     key={`${svc}-${idx}`}
                     data-card-zone="services-tile"
                     className="flex items-start gap-[7px] px-[8px] py-[6px] rounded-[5px] min-w-0"
-                    style={{
+                    style={servicesTileStyle({
                       backgroundColor: 'rgba(255,255,255,0.11)',
                       border: '1px solid rgba(255,255,255,0.18)',
-                    }}
+                    })}
                   >
-                    <span className="w-[20px] h-[20px] rounded-[4px] bg-white/18 flex items-center justify-center shrink-0 mt-[0.5px]">
-                      <Icon className="w-[11.5px] h-[11.5px] text-white" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.3} />
+                    <span
+                      className="rounded-[4px] bg-white/18 flex items-center justify-center shrink-0 mt-[0.5px]"
+                      style={{ width: svcIconPx(20), height: svcIconPx(20) }}
+                    >
+                      <Icon
+                        className="text-white"
+                        style={{
+                          width: svcIconPx(11.5),
+                          height: svcIconPx(11.5),
+                          ...(svcIconColor() ? { color: svcIconColor() } : {}),
+                        }}
+                        strokeWidth={2.3}
+                      />
                     </span>
                     <span
                       className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]"
@@ -1129,7 +1375,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
           </div>
 
-          <div data-card-zone="footer" className="relative z-10 flex items-start justify-between gap-3 pt-[7px] border-t border-white/25 text-[10.8px] text-white/95 shrink-0">
+          <div
+            data-card-zone="footer"
+            className="relative z-10 flex items-start justify-between gap-3 pt-[7px] border-t border-white/25 text-[10.8px] text-white/95 shrink-0"
+            style={footerGapStyle()}
+          >
             <span
               className="font-semibold tabular-nums whitespace-normal break-words shrink-0 max-w-[42%]"
               style={{ fontSize: displayPhone ? pxPhone(10.6) : pxEmail(10.6), color: contactHex || undefined }}
@@ -1157,7 +1407,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       const goldSoft = '#f5e19e';
       if (side === 'front') {
         const logoSz = isSheetRatio ? 52 : 46;
-        const headerAvailW = widthPx - (logoSz + 76);
+        const headerAvailW = widthPx - (Math.round(logoSz * logoScale) + 76);
         const qrSize = isSheetRatio ? 78 : 70;
         return (
           <div
@@ -1170,6 +1420,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 border: `1px solid ${gold}`,
                 borderRadius: '4px',
                 boxShadow: 'inset 0 0 0 2px #0d1118, inset 0 0 0 2.6px rgba(223,186,78,0.38)',
+                ...shellPadStyle(14, 9),
               }}
             >
               {/* Gold Corner Diamonds */}
@@ -1199,7 +1450,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 </div>
               </div>
 
-              <div data-card-zone="divider" className="flex items-center gap-2 my-[5px] shrink-0">
+              <div data-card-zone="divider" className="flex items-center gap-2 my-[5px] shrink-0" style={dividerGapStyle()}>
                 <div className="flex-1 h-[1px]" style={{ background: `linear-gradient(90deg, ${gold} 0%, rgba(223,186,78,0.2) 100%)` }} />
                 <span className="w-[5px] h-[5px] rotate-45 shrink-0" style={{ backgroundColor: gold }} />
               </div>
@@ -1225,7 +1476,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div className="mt-[4px] pt-[4px] border-t shrink-0" style={{ borderColor: 'rgba(223,186,78,0.35)' }}>
+                <div
+                  className="mt-[4px] pt-[4px] border-t shrink-0"
+                  style={{ borderColor: 'rgba(223,186,78,0.35)', ...frontInlineServicesGapStyle() }}
+                >
                   {renderServicesInline('gold')}
                 </div>
               )}
@@ -1245,9 +1499,13 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               border: `1px solid ${gold}`,
               borderRadius: '4px',
               boxShadow: 'inset 0 0 0 2px #0b0e14, inset 0 0 0 2.6px rgba(223,186,78,0.32)',
+              ...shellPadStyle(15, 10),
             }}
           >
-            <div className="flex items-start justify-between gap-3 border-b pb-[6px] shrink-0" style={{ borderColor: 'rgba(223,186,78,0.38)' }}>
+            <div
+              className="flex items-start justify-between gap-3 border-b pb-[6px] shrink-0"
+              style={{ borderColor: 'rgba(223,186,78,0.38)', ...headerContainerBoxStyle() }}
+            >
               <div
                 className="font-bold uppercase tracking-[0.15em] whitespace-normal break-words"
                 style={{ color: backHex || gold, fontSize: pxBackHeading(10.5) }}
@@ -1268,8 +1526,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             {showPhotos ? (
               <div
                 data-card-zone="services-grid"
-                className="grid gap-[7px] my-[6px] flex-1 min-h-0 overflow-hidden"
-                style={{ gridTemplateColumns: `repeat(${Math.min(4, galleryPhotos.length)}, minmax(0, 1fr))` }}
+                className="grid my-[6px] flex-1 min-h-0 overflow-hidden"
+                style={servicesGridStyle(7, 7, {
+                  gridTemplateColumns: `repeat(${Math.min(4, galleryPhotos.length)}, minmax(0, 1fr))`,
+                })}
               >
                 {galleryPhotos.slice(0, 4).map((src, idx) => {
                   const label = activeServices[idx] || firm.services[idx]?.label || '';
@@ -1277,13 +1537,18 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   return (
                     <div key={`${src}-${idx}`} className="flex flex-col gap-[4px] min-h-0 min-w-0 overflow-hidden">
                       <div
+                        data-card-photo-box=""
                         className="flex-1 rounded-[5px] overflow-hidden min-h-[34px] bg-slate-900"
-                        style={{ border: '1px solid rgba(223,186,78,0.52)' }}
+                        style={photoBoxFlexStyle({ border: '1px solid rgba(223,186,78,0.52)' })}
                       >
                         <CardImg src={src} alt={label || displayName} className="w-full h-full object-cover block" />
                       </div>
                       <div className="flex items-start justify-center gap-[3.5px] min-w-0 shrink-0 px-[1px]">
-                        <Icon className="w-[10.5px] h-[10.5px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(gold) }} strokeWidth={2.2} />
+                        <Icon
+                          className="shrink-0 mt-[1.5px]"
+                          style={{ width: svcIconPx(10.5), height: svcIconPx(10.5), color: svcIconColor(gold) }}
+                          strokeWidth={2.2}
+                        />
                         <span
                           className="font-semibold text-white leading-[1.15] text-center whitespace-normal break-words [overflow-wrap:anywhere]"
                           style={{ fontSize: pxServices(9.6), color: backHex || undefined }}
@@ -1296,8 +1561,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 })}
               </div>
             ) : (
-              <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-                <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[14px] gap-y-[8px]">
+              <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]" style={middleGapStyle()}>
+                <div data-card-zone="services-grid" className="grid grid-cols-2" style={servicesGridStyle(14, 8)}>
                   {activeServices.map((svc, idx) => {
                     const Icon = getServiceIcon(svc);
                     return (
@@ -1306,7 +1571,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                         className="flex items-start gap-[7px] font-semibold text-white min-w-0"
                         style={{ fontSize: pxServices(12), color: backHex || undefined }}
                       >
-                        <Icon className="w-[13px] h-[13px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(gold) }} strokeWidth={2.2} />
+                        <Icon
+                          className="shrink-0 mt-[1.5px]"
+                          style={{ width: svcIconPx(13), height: svcIconPx(13), color: svcIconColor(gold) }}
+                          strokeWidth={2.2}
+                        />
                         <span className="min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere] leading-[1.18]">{svc}</span>
                       </div>
                     );
@@ -1315,7 +1584,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
             )}
 
-            <div data-card-zone="footer" className="flex items-start justify-between gap-2 text-[10.8px] text-slate-200 border-t pt-[6px] shrink-0" style={{ borderColor: 'rgba(223,186,78,0.38)' }}>
+            <div
+              data-card-zone="footer"
+              className="flex items-start justify-between gap-2 text-[10.8px] text-slate-200 border-t pt-[6px] shrink-0"
+              style={{ borderColor: 'rgba(223,186,78,0.38)', ...footerGapStyle() }}
+            >
               <span
                 className="font-semibold tabular-nums whitespace-normal break-words max-w-[44%]"
                 style={{ color: contactHex || goldSoft, fontSize: pxPhone(10.8) }}
@@ -1378,13 +1651,17 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 )}
               </div>
               {showPhotos && !isFrontOnly && (
-                <div className="relative z-10 mt-[8px] w-full h-[46px] rounded-[5px] overflow-hidden border border-white/35 shadow-sm shrink-0">
+                <div
+                  data-card-photo-box=""
+                  className="relative z-10 mt-[8px] w-full rounded-[5px] overflow-hidden border border-white/35 shadow-sm shrink-0"
+                  style={{ height: `${Math.round(Math.max(24, Math.min(96, 46 * photosScale)))}px` }}
+                >
                   <CardImg src={galleryPhotos[0]} alt={displayName} className="w-full h-full object-cover block" />
                 </div>
               )}
             </div>
 
-            <div className="flex-1 min-w-0 flex flex-col justify-between px-[14px] py-[10px]">
+            <div className="flex-1 min-w-0 flex flex-col justify-between px-[14px] py-[10px]" style={shellPadStyle(14, 10)}>
               <div className="min-w-0 shrink-0" {...dragPropsBody}>
                 {renderProprietorHeader({
                   nameColor: '#0f172a',
@@ -1399,7 +1676,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 />
               </div>
 
-              <div data-card-zone="middle" className="my-auto py-[3px] flex-1 min-h-0 flex items-center justify-between gap-2 overflow-hidden">
+              <div data-card-zone="middle" className="my-auto py-[3px] flex-1 min-h-0 flex items-center justify-between gap-2 overflow-hidden" style={middleGapStyle()}>
                 <div className="min-w-0 flex-1" {...dragPropsBody}>
                   {renderContacts({ mode: 'light', compact: true })}
                 </div>
@@ -1412,13 +1689,16 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
 
               {isFrontOnly && activeServices.length > 0 ? (
-                <div className="pt-[4px] border-t shrink-0" style={{ borderColor: accentBorder }}>
+                <div
+                  className="pt-[4px] border-t shrink-0"
+                  style={{ borderColor: accentBorder, ...frontInlineServicesGapStyle() }}
+                >
                   {renderServicesInline('light')}
                 </div>
               ) : (
                 <div
                   className="flex items-center justify-between gap-2 pt-[5px] border-t border-slate-200/80 text-[9.5px] font-semibold uppercase tracking-[0.09em] shrink-0"
-                  style={{ color: accent }}
+                  style={{ color: accent, ...footerGapStyle() }}
                 >
                   <span className="whitespace-normal break-words">{firm.shortName}</span>
                   <span className="text-slate-500 whitespace-normal text-right">Quality &amp; Trust</span>
@@ -1433,7 +1713,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         <div className="relative w-full h-full bg-white overflow-hidden flex flex-col justify-between">
           <div
             className="min-h-[44px] px-[16px] py-[6px] flex items-center justify-between gap-3 text-white shrink-0 relative overflow-hidden"
-            style={{ background: `linear-gradient(100deg, ${accentDeep} 0%, ${accent} 70%, ${accentLight} 130%)` }}
+            style={{
+              background: `linear-gradient(100deg, ${accentDeep} 0%, ${accent} 70%, ${accentLight} 130%)`,
+              ...headerContainerBoxStyle(),
+            }}
           >
             <div className="flex items-center gap-[8px] min-w-0 flex-1">
               {renderLogo(32, 'white', 6)}
@@ -1443,7 +1726,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   wordmarkHeightPx: 13.5,
                   align: 'left',
                   fallbackClassName: 'block font-bold uppercase tracking-wide leading-[1.08]',
-                  fallbackStyle: { fontSize: fittedTitlePx(15, widthPx - 185, 11.5) },
+                  fallbackStyle: { fontSize: fittedTitlePx(15, widthPx - (Math.round(32 * logoScale) + 153), 11.5) },
                 })}
               </div>
             </div>
@@ -1455,8 +1738,12 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </span>
           </div>
 
-          <div data-card-zone="middle" className="flex-1 min-h-0 px-[16px] py-[7px] flex items-center justify-between gap-[12px] overflow-hidden">
-            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[10px] gap-y-[7px] flex-1 min-w-0">
+          <div
+            data-card-zone="middle"
+            className="flex-1 min-h-0 px-[16px] py-[7px] flex items-center justify-between gap-[12px] overflow-hidden"
+            style={{ ...shellPadStyle(16, 7), ...middleGapStyle() }}
+          >
+            <div data-card-zone="services-grid" className="grid grid-cols-2 flex-1 min-w-0" style={servicesGridStyle(10, 7)}>
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
@@ -1464,13 +1751,20 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                     key={`${svc}-${idx}`}
                     data-card-zone="services-tile"
                     className="flex items-start gap-[6.5px] px-[7px] py-[5px] rounded-[5px] min-w-0"
-                    style={{ backgroundColor: accentSoft, border: `1px solid ${hexAlpha(accent, 0.14)}` }}
+                    style={servicesTileStyle({ backgroundColor: accentSoft, border: `1px solid ${hexAlpha(accent, 0.14)}` })}
                   >
                     <span
-                      className="w-[19px] h-[19px] rounded-full flex items-center justify-center shrink-0 text-white mt-[0.5px]"
-                      style={{ backgroundColor: accent }}
+                      className="rounded-full flex items-center justify-center shrink-0 text-white mt-[0.5px]"
+                      style={{ backgroundColor: accent, width: svcIconPx(19), height: svcIconPx(19) }}
                     >
-                      <Icon className="w-[10.5px] h-[10.5px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.3} />
+                      <Icon
+                        style={{
+                          width: svcIconPx(10.5),
+                          height: svcIconPx(10.5),
+                          ...(svcIconColor() ? { color: svcIconColor() } : {}),
+                        }}
+                        strokeWidth={2.3}
+                      />
                     </span>
                     <span
                       className="font-semibold text-slate-800 leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]"
@@ -1489,8 +1783,9 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             renderPhotoStrip(isSheetRatio ? 68 : 60, '#ffffff')
           ) : (
             <div
+              data-card-zone="footer"
               className="px-[16px] py-[9px] flex items-start justify-between gap-3 text-[10.8px] border-t shrink-0"
-              style={{ backgroundColor: accentSoft, borderColor: accentBorder }}
+              style={{ backgroundColor: accentSoft, borderColor: accentBorder, ...footerGapStyle() }}
             >
               <span
                 className="font-bold tabular-nums whitespace-normal break-words max-w-[40%]"
@@ -1518,13 +1813,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     if (card.templateId === 'minimal-studio') {
       if (side === 'front') {
         const logoSz = isSheetRatio ? 50 : 45;
-        const headerAvailW = widthPx - (logoSz + 108);
+        const headerAvailW = widthPx - (Math.round(logoSz * logoScale) + 108);
         const qrSize = isSheetRatio ? 78 : 70;
         return (
           <div
             className="relative w-full h-full overflow-hidden flex flex-col justify-between px-[16px] py-[11px]"
             style={{
               background: 'linear-gradient(155deg, #fdfdfe 0%, #f3f6fa 100%)',
+              ...shellPadStyle(16, 11),
             }}
           >
             <div
@@ -1562,7 +1858,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
             </div>
 
-            <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 pt-[6px] mt-[5px] border-t border-slate-300/70 flex-1 min-h-0 overflow-hidden">
+            <div
+              data-card-zone="middle"
+              className="relative z-10 flex items-center justify-between gap-2.5 pt-[6px] mt-[5px] border-t border-slate-300/70 flex-1 min-h-0 overflow-hidden"
+              style={middleGapStyle()}
+            >
               <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
                 {renderProprietorHeader({ nameColor: '#0f172a', roleColor: accent, baseNamePx: 14.6, baseRolePx: 9.2 })}
                 {renderContacts({ mode: 'light', compact: true, iconBg: false })}
@@ -1582,7 +1882,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
 
             {isFrontOnly && activeServices.length > 0 && (
-              <div className="relative z-10 mt-[4px] pt-[4px] border-t shrink-0" style={{ borderColor: accentBorder }}>
+              <div
+                className="relative z-10 mt-[4px] pt-[4px] border-t shrink-0"
+                style={{ borderColor: accentBorder, ...frontInlineServicesGapStyle() }}
+              >
                 {renderServicesInline('light')}
               </div>
             )}
@@ -1603,13 +1906,17 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           <div
             data-card-fit-root=""
             className="relative w-full h-full flex flex-col items-center justify-between px-[18px] py-[12px] overflow-hidden"
-            style={{ border: `1px solid ${hexAlpha(accent, 0.25)}`, borderRadius: '4px' }}
+            style={{
+              border: `1px solid ${hexAlpha(accent, 0.25)}`,
+              borderRadius: '4px',
+              ...shellPadStyle(18, 12),
+            }}
           >
             <div
               className="absolute top-0 left-0 right-0 h-[4px]"
               style={{ background: `linear-gradient(90deg, ${accentDeep} 0%, ${accent} 60%, ${accentLight} 100%)` }}
             />
-            <div className="w-full flex flex-col items-center shrink-0">
+            <div className="w-full flex flex-col items-center shrink-0" style={headerContainerBoxStyle()}>
               {renderLogo(isSheetRatio ? 48 : 42, 'subtle', 8)}
               <div className="w-full mt-[5px] flex justify-center">
                 {renderBrandTitle({
@@ -1628,14 +1935,23 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   {displayTagline}
                 </div>
               )}
-              <div data-card-zone="divider" className="w-[46px] h-[2px] my-[5px] shrink-0" style={{ backgroundColor: accent }} />
+              <div
+                data-card-zone="divider"
+                className="w-[46px] h-[2px] my-[5px] shrink-0"
+                style={{ backgroundColor: accent, ...dividerGapStyle() }}
+              />
             </div>
 
-            <div data-card-zone="middle" className="flex-1 min-h-0 w-full flex flex-col items-center justify-center overflow-hidden">
+            <div data-card-zone="middle" className="flex-1 min-h-0 w-full flex flex-col items-center justify-center overflow-hidden" style={middleGapStyle()}>
               <div
                 data-card-zone="services-inline"
-                className="flex flex-wrap items-start justify-center gap-x-[10px] gap-y-[4px] max-w-[98%]"
-                style={{ lineHeight: fitTight ? '1.16' : '1.22' }}
+                className="flex flex-wrap items-start justify-center"
+                style={{
+                  lineHeight: fitTight ? '1.16' : '1.22',
+                  rowGap: `${fitTight ? 2.5 : customServiceGapPx ?? 4}px`,
+                  columnGap: `${fitTight ? 7 : Math.round((customServiceGapPx ?? 8.5) * 1.15 * 10) / 10}px`,
+                  maxWidth: `${Math.round(Math.min(98, servicesBoxScale * 98))}%`,
+                }}
               >
                 {activeServices.map((svc, idx) => {
                   const Icon = getServiceIcon(svc);
@@ -1645,15 +1961,23 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                       className="flex items-start gap-[4px] font-semibold text-slate-800 whitespace-normal break-words min-w-0 max-w-full"
                       style={{ fontSize: pxServices(11), color: backHex || undefined }}
                     >
-                      <Icon className="w-[11.5px] h-[11.5px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(accent) }} strokeWidth={2.2} />
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{svc}</span>
+                      <Icon
+                        className="shrink-0 mt-[1.5px]"
+                        style={{ width: svcIconPx(11.5), height: svcIconPx(11.5), color: svcIconColor(accent) }}
+                        strokeWidth={2.2}
+                      />
+                      <span className="block min-w-0 [overflow-wrap:anywhere]">{svc}</span>
                     </div>
                   );
                 })}
               </div>
             </div>
 
-            <div data-card-zone="footer" className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 pt-[5px] text-[10.8px] font-mono font-bold text-slate-900 tabular-nums shrink-0 max-w-full">
+            <div
+              data-card-zone="footer"
+              className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 pt-[5px] text-[10.8px] font-mono font-bold text-slate-900 tabular-nums shrink-0 max-w-full"
+              style={footerGapStyle()}
+            >
               <span style={{ fontSize: pxPhone(10.8), color: contactHex || undefined }}>{displayPhone}</span>
               {displayEmail && <span className="text-slate-300">|</span>}
               {displayEmail && (
@@ -1681,7 +2005,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       if (side === 'front') {
         const stripH = showPhotos ? (isFrontOnly ? (isSheetRatio ? 52 : 38) : isSheetRatio ? 78 : 64) : 0;
         const logoSz = isSheetRatio ? 48 : 44;
-        const headerAvailW = widthPx - (logoSz + 68);
+        const headerAvailW = widthPx - (Math.round(logoSz * logoScale) + 68);
         const qrSize = isFrontOnly && showPhotos ? (isSheetRatio ? 72 : 62) : isSheetRatio ? 76 : 68;
         return (
           <div className="relative w-full h-full bg-white overflow-hidden flex flex-col justify-between">
@@ -1690,7 +2014,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               style={{ background: `linear-gradient(90deg, ${accentDeep} 0%, ${accent} 55%, ${accentLight} 100%)` }}
             />
 
-            <div className="flex-1 min-h-0 px-[15px] py-[7px] flex flex-col justify-between">
+            <div className="flex-1 min-h-0 px-[15px] py-[7px] flex flex-col justify-between" style={shellPadStyle(15, 7)}>
               <div
                 className="flex items-center gap-[9px] shrink-0 pb-[5px] border-b"
                 {...dragPropsHeader}
@@ -1716,7 +2040,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 </div>
               </div>
 
-              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 pt-[4px] flex-1 min-h-0 overflow-hidden">
+              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 pt-[4px] flex-1 min-h-0 overflow-hidden" style={middleGapStyle()}>
                 <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3px]" {...dragPropsBody}>
                   {renderProprietorHeader({ nameColor: '#0f172a', roleColor: accent, baseNamePx: 14.4, baseRolePx: 9 })}
                   {renderContacts({ mode: 'light', compact: true })}
@@ -1736,7 +2060,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div className="pt-[3.5px] border-t shrink-0" style={{ borderColor: accentBorder }}>
+                <div
+                  className="pt-[3.5px] border-t shrink-0"
+                  style={{ borderColor: accentBorder, ...frontInlineServicesGapStyle() }}
+                >
                   {renderServicesInline('light')}
                 </div>
               )}
@@ -1758,10 +2085,16 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       return (
         <div
           className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between p-[16px]"
-          style={{ background: `linear-gradient(135deg, ${accentDeep} 0%, ${accentDark} 48%, ${accent} 100%)` }}
+          style={{
+            background: `linear-gradient(135deg, ${accentDeep} 0%, ${accentDark} 48%, ${accent} 100%)`,
+            ...shellPadStyle(16, 16),
+          }}
         >
           <div className="absolute inset-0 pointer-events-none" style={{ background: 'radial-gradient(circle at 86% 18%, rgba(255,255,255,0.12), transparent 46%)' }} />
-          <div className="relative z-10 flex items-start justify-between gap-3 shrink-0 pb-[6px] border-b border-white/20">
+          <div
+            className="relative z-10 flex items-start justify-between gap-3 shrink-0 pb-[6px] border-b border-white/20"
+            style={headerContainerBoxStyle()}
+          >
             <div
               className="font-bold uppercase tracking-[0.15em] text-white/95 whitespace-normal break-words"
               style={{ fontSize: pxBackHeading(10.8), color: backHex || undefined }}
@@ -1779,8 +2112,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
           </div>
 
-          <div data-card-zone="middle" className="relative z-10 flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-[8px] py-[3px]">
+          <div data-card-zone="middle" className="relative z-10 flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]" style={middleGapStyle()}>
+            <div data-card-zone="services-grid" className="grid grid-cols-2 py-[3px]" style={servicesGridStyle(8, 8)}>
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
@@ -1788,12 +2121,20 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                     key={`${svc}-${idx}`}
                     data-card-zone="services-tile"
                     className="flex items-start gap-[7px] px-[9px] py-[8px] rounded-[6px] min-w-0"
-                    style={{
+                    style={servicesTileStyle({
                       background: 'linear-gradient(145deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.08) 100%)',
                       border: '1px solid rgba(255,255,255,0.22)',
-                    }}
+                    })}
                   >
-                    <Icon className="w-[14px] h-[14px] text-white shrink-0 mt-[1px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.3} />
+                    <Icon
+                      className="text-white shrink-0 mt-[1px]"
+                      style={{
+                        width: svcIconPx(14),
+                        height: svcIconPx(14),
+                        ...(svcIconColor() ? { color: svcIconColor() } : {}),
+                      }}
+                      strokeWidth={2.3}
+                    />
                     <span
                       className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]"
                       style={{ fontSize: pxServices(11.6), color: backHex || undefined }}
@@ -1806,7 +2147,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
           </div>
 
-          <div data-card-zone="footer" className="relative z-10 flex items-start justify-between gap-3 pt-[7px] border-t border-white/25 text-[10.8px] text-white/95 shrink-0">
+          <div
+            data-card-zone="footer"
+            className="relative z-10 flex items-start justify-between gap-3 pt-[7px] border-t border-white/25 text-[10.8px] text-white/95 shrink-0"
+            style={footerGapStyle()}
+          >
             {displayAddress && (
               <span
                 className="min-w-0 flex-1 whitespace-normal break-words leading-[1.2]"
@@ -1957,7 +2302,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     if (gSpec) {
       const logoSz = isSheetRatio ? 50 : 45;
       const qrSize = isSheetRatio ? 78 : 70;
-      const headerAvailW = widthPx - (logoSz + 78);
+      const headerAvailW = widthPx - (Math.round(logoSz * logoScale) + 78);
 
       if (side === 'front') {
         const isDark = !gSpec.isLightFront;
@@ -2021,8 +2366,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
 
             <div
               className="relative z-10 w-full h-full flex flex-col justify-between px-[15px] py-[10px]"
-              style={
-                gSpec.variant === 'frame'
+              style={{
+                ...(gSpec.variant === 'frame'
                   ? {
                       border: `1px solid ${gSpec.borderColor}`,
                       borderRadius: '5px',
@@ -2034,8 +2379,9 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                       borderRadius: '6px',
                       backgroundColor: 'rgba(11,16,38,0.2)',
                     }
-                  : undefined
-              }
+                  : {}),
+                ...shellPadStyle(15, 10),
+              }}
             >
               <div className="flex items-center gap-[9px] shrink-0" {...dragPropsHeader}>
                 {renderLogo(logoSz, isDark ? 'white' : 'subtle', 8)}
@@ -2068,6 +2414,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   background: isDark
                     ? `linear-gradient(90deg, ${gSpec.highlight} 0%, rgba(255,255,255,0.08) 100%)`
                     : `linear-gradient(90deg, ${accent} 0%, rgba(15,23,42,0.06) 100%)`,
+                  ...dividerGapStyle(),
                 }}
               />
 
@@ -2080,17 +2427,20 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   }`}
                   style={getOffsetStyle(
                     'body',
-                    gSpec.variant === 'mesh'
-                      ? {
-                          backgroundColor: 'rgba(15, 23, 42, 0.36)',
-                          border: '1px solid rgba(255,255,255,0.16)',
-                        }
-                      : gSpec.variant === 'prism'
-                      ? {
-                          backgroundColor: 'rgba(255,255,255,0.78)',
-                          border: `1px solid ${hexAlpha(accent, 0.2)}`,
-                        }
-                      : undefined
+                    {
+                      ...(gSpec.variant === 'mesh'
+                        ? {
+                            backgroundColor: 'rgba(15, 23, 42, 0.36)',
+                            border: '1px solid rgba(255,255,255,0.16)',
+                          }
+                        : gSpec.variant === 'prism'
+                        ? {
+                            backgroundColor: 'rgba(255,255,255,0.78)',
+                            border: `1px solid ${hexAlpha(accent, 0.2)}`,
+                          }
+                        : {}),
+                      ...(contactsBoxScale < 0.99 ? { maxWidth: `${Math.round(contactsBoxScale * 100)}%` } : {}),
+                    }
                   )}
                   title={interactiveDrag ? 'Drag to reposition details' : undefined}
                   {...makeDragHandlers('body')}
@@ -2122,7 +2472,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div className="mt-[4px] pt-[4px] border-t shrink-0" style={{ borderColor: gSpec.borderColor }}>
+                <div
+                  className="mt-[4px] pt-[4px] border-t shrink-0"
+                  style={{ borderColor: gSpec.borderColor, ...frontInlineServicesGapStyle() }}
+                >
                   {renderServicesInline(
                     card.templateId === 'sunset-ember' ? 'gold' : isDark ? 'dark' : 'light'
                   )}
@@ -2144,17 +2497,21 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           <div className="absolute inset-0 pointer-events-none" style={gSpec.backGlowStyle} aria-hidden="true" />
           <div
             className="relative z-10 w-full h-full flex flex-col justify-between px-[15px] py-[11px]"
-            style={
-              gSpec.variant === 'frame'
+            style={{
+              ...(gSpec.variant === 'frame'
                 ? { border: `1px solid ${hexAlpha('#9d5a52', 0.45)}`, borderRadius: '5px' }
                 : gSpec.variant === 'mesh'
                 ? { border: `1px solid ${gSpec.borderColor}`, borderRadius: '6px' }
-                : undefined
-            }
+                : {}),
+              ...shellPadStyle(15, 11),
+            }}
           >
             <div
               className="flex items-start justify-between gap-3 pb-[6px] border-b shrink-0"
-              style={{ borderColor: isDarkBack ? gSpec.borderColor : 'rgba(15,23,42,0.14)' }}
+              style={{
+                borderColor: isDarkBack ? gSpec.borderColor : 'rgba(15,23,42,0.14)',
+                ...headerContainerBoxStyle(),
+              }}
             >
               <div className="flex items-center gap-[8px] min-w-0 flex-1">
                 {renderLogo(30, isDarkBack ? 'white' : 'subtle', 6)}
@@ -2182,8 +2539,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             {showPhotos && galleryPhotos.length > 0 && (card.templateId === 'aurora-luxe' || card.templateId === 'emerald-noir') ? (
               <div
                 data-card-zone="services-grid"
-                className="grid gap-[7px] my-[5px] flex-1 min-h-0 overflow-hidden"
-                style={{ gridTemplateColumns: `repeat(${Math.min(4, galleryPhotos.length)}, minmax(0, 1fr))` }}
+                className="grid my-[5px] flex-1 min-h-0 overflow-hidden"
+                style={servicesGridStyle(7, 7, {
+                  gridTemplateColumns: `repeat(${Math.min(4, galleryPhotos.length)}, minmax(0, 1fr))`,
+                })}
               >
                 {galleryPhotos.slice(0, 4).map((src, idx) => {
                   const label = activeServices[idx] || firm.services[idx]?.label || '';
@@ -2191,13 +2550,18 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   return (
                     <div key={`${src}-${idx}`} className="flex flex-col gap-[4px] min-h-0 min-w-0 overflow-hidden">
                       <div
+                        data-card-photo-box=""
                         className="flex-1 rounded-[5px] overflow-hidden min-h-[34px]"
-                        style={{ border: `1px solid ${gSpec.borderColor}` }}
+                        style={photoBoxFlexStyle({ border: `1px solid ${gSpec.borderColor}` })}
                       >
                         <CardImg src={src} alt={label || displayName} className="w-full h-full object-cover block" />
                       </div>
                       <div className="flex items-start justify-center gap-[3.5px] min-w-0 shrink-0 px-[1px]">
-                        <Icon className="w-[10px] h-[10px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(gSpec.highlight) }} strokeWidth={2.2} />
+                        <Icon
+                          className="shrink-0 mt-[1.5px]"
+                          style={{ width: svcIconPx(10), height: svcIconPx(10), color: svcIconColor(gSpec.highlight) }}
+                          strokeWidth={2.2}
+                        />
                         <span
                           className="font-semibold text-white text-center leading-[1.15] whitespace-normal break-words [overflow-wrap:anywhere]"
                           style={{ fontSize: pxServices(9.4), color: backHex || undefined }}
@@ -2210,8 +2574,12 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 })}
               </div>
             ) : (
-              <div data-card-zone="middle" className="flex items-center justify-between gap-[10px] my-auto flex-1 min-h-0 py-[4px] overflow-hidden">
-                <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[9px] gap-y-[7px] flex-1 min-w-0">
+              <div
+                data-card-zone="middle"
+                className="flex items-center justify-between gap-[10px] my-auto flex-1 min-h-0 py-[4px] overflow-hidden"
+                style={middleGapStyle()}
+              >
+                <div data-card-zone="services-grid" className="grid grid-cols-2 flex-1 min-w-0" style={servicesGridStyle(9, 7)}>
                   {activeServices.map((svc, idx) => {
                     const Icon = getServiceIcon(svc);
                     return (
@@ -2219,16 +2587,20 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                         key={`${svc}-${idx}`}
                         data-card-zone="services-tile"
                         className="flex items-start gap-[6.5px] px-[7px] py-[5.5px] rounded-[5px] min-w-0"
-                        style={{
+                        style={servicesTileStyle({
                           backgroundColor: isDarkBack ? 'rgba(255,255,255,0.11)' : hexAlpha(accent, 0.06),
                           border: isDarkBack
                             ? '1px solid rgba(255,255,255,0.16)'
                             : `1px solid ${hexAlpha(accent, 0.16)}`,
-                        }}
+                        })}
                       >
                         <Icon
-                          className="w-[12.5px] h-[12.5px] shrink-0 mt-[1px]"
-                          style={{ color: svcIconColor(isDarkBack ? gSpec.highlight : accent) }}
+                          className="shrink-0 mt-[1px]"
+                          style={{
+                            width: svcIconPx(12.5),
+                            height: svcIconPx(12.5),
+                            color: svcIconColor(isDarkBack ? gSpec.highlight : accent),
+                          }}
                           strokeWidth={2.2}
                         />
                         <span
@@ -2253,6 +2625,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               style={{
                 borderColor: isDarkBack ? gSpec.borderColor : 'rgba(15,23,42,0.14)',
                 color: isDarkBack ? gSpec.subtextColor : '#334155',
+                ...footerGapStyle(),
               }}
             >
               <span className="font-mono font-bold tabular-nums shrink-0 max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>
@@ -2292,6 +2665,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 border: `1.2px solid ${champ}`,
                 borderRadius: '3px',
                 boxShadow: 'inset 0 0 0 3px #0c0b0a, inset 0 0 0 3.7px rgba(228,199,130,0.35)',
+                ...shellPadStyle(16, 10),
               }}
             >
               {/* Header with crest diamond ornament */}
@@ -2324,7 +2698,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 )}
               </div>
 
-              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 flex-1 min-h-0 mt-[4px] overflow-hidden">
+              <div data-card-zone="middle" className="flex items-center justify-between gap-2.5 flex-1 min-h-0 mt-[4px] overflow-hidden" style={middleGapStyle()}>
                 <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3px]" {...dragPropsBody}>
                   {renderProprietorHeader({ nameColor: '#ffffff', roleColor: champ, baseNamePx: 14, baseRolePx: 8.8 })}
                   {renderContacts({ mode: 'gold', compact: true })}
@@ -2339,7 +2713,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div className="mt-[3px] pt-[3.5px] border-t shrink-0" style={{ borderColor: champDim }}>
+                <div
+                  className="mt-[3px] pt-[3.5px] border-t shrink-0"
+                  style={{ borderColor: champDim, ...frontInlineServicesGapStyle() }}
+                >
                   {renderServicesInline('gold')}
                 </div>
               )}
@@ -2359,9 +2736,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               border: `1.2px solid ${champ}`,
               borderRadius: '3px',
               boxShadow: 'inset 0 0 0 3px #0c0b0a, inset 0 0 0 3.7px rgba(228,199,130,0.32)',
+              ...shellPadStyle(16, 11),
             }}
           >
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-3 shrink-0" style={headerContainerBoxStyle()}>
               <span className="flex-1 h-[1px]" style={{ backgroundColor: champDim }} />
               <span
                 className="font-bold uppercase tracking-[0.18em] text-center whitespace-normal break-words"
@@ -2372,8 +2750,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               <span className="flex-1 h-[1px]" style={{ backgroundColor: champDim }} />
             </div>
 
-            <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-              <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[14px] gap-y-[9px] py-[4px]">
+            <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]" style={middleGapStyle()}>
+              <div data-card-zone="services-grid" className="grid grid-cols-2 py-[4px]" style={servicesGridStyle(14, 9)}>
                 {activeServices.map((svc, idx) => {
                   const Icon = getServiceIcon(svc);
                   return (
@@ -2382,7 +2760,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                       className="flex items-start gap-[7px] pb-[4px] border-b min-w-0"
                       style={{ borderColor: 'rgba(228,199,130,0.22)' }}
                     >
-                      <Icon className="w-[12.5px] h-[12.5px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(champ) }} strokeWidth={2.1} />
+                      <Icon
+                        className="shrink-0 mt-[1.5px]"
+                        style={{ width: svcIconPx(12.5), height: svcIconPx(12.5), color: svcIconColor(champ) }}
+                        strokeWidth={2.1}
+                      />
                       <span className="font-semibold text-stone-100 leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
                         {svc}
                       </span>
@@ -2392,7 +2774,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
             </div>
 
-            <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t text-[10.4px] text-stone-300 shrink-0" style={{ borderColor: champDim }}>
+            <div
+              data-card-zone="footer"
+              className="flex items-start justify-between gap-2 pt-[6px] border-t text-[10.4px] text-stone-300 shrink-0"
+              style={{ borderColor: champDim, ...footerGapStyle() }}
+            >
               <span
                 className="font-mono font-semibold tabular-nums max-w-[44%] whitespace-normal break-words"
                 style={{ color: contactHex || champ, fontSize: pxPhone(10.4) }}
@@ -2426,6 +2812,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             style={{
               background: 'linear-gradient(140deg, #fcfaf6 0%, #f5efe6 55%, #ece3d6 100%)',
               color: ink,
+              ...shellPadStyle(18, 12),
             }}
           >
             {/* Delicate vector marble veining */}
@@ -2449,7 +2836,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   wordmarkHeightPx: isSheetRatio ? 16 : 14,
                   align: 'left',
                   fallbackClassName: 'font-bold uppercase tracking-[0.06em] leading-[1.06]',
-                  fallbackStyle: { color: ink, fontSize: fittedTitlePx(20.5, widthPx - (logoSz + 76), 12.5) },
+                  fallbackStyle: { color: ink, fontSize: fittedTitlePx(20.5, widthPx - (Math.round(logoSz * logoScale) + 76), 12.5) },
                 })}
                 {displayTagline && (
                   <div
@@ -2462,7 +2849,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
             </div>
 
-            <div data-card-zone="divider" className="relative z-10 h-[1px] w-full my-[4px] shrink-0" style={{ background: `linear-gradient(90deg, ${bronze} 0%, rgba(140,90,60,0.16) 100%)` }} />
+            <div
+              data-card-zone="divider"
+              className="relative z-10 h-[1px] w-full my-[4px] shrink-0"
+              style={{
+                background: `linear-gradient(90deg, ${bronze} 0%, rgba(140,90,60,0.16) 100%)`,
+                ...dividerGapStyle(),
+              }}
+            />
 
             <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 flex-1 min-h-0 overflow-hidden">
               <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
@@ -2479,7 +2873,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
 
             {isFrontOnly && activeServices.length > 0 && (
-              <div className="relative z-10 mt-[3.5px] pt-[3.5px] border-t shrink-0" style={{ borderColor: 'rgba(140,90,60,0.28)' }}>
+              <div
+                className="relative z-10 mt-[3.5px] pt-[3.5px] border-t shrink-0"
+                style={{ borderColor: 'rgba(140,90,60,0.28)', ...frontInlineServicesGapStyle() }}
+              >
                 {renderServicesInline('bronze')}
               </div>
             )}
@@ -2490,9 +2887,13 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       return (
         <div
           className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[16px]"
-          style={{ background: 'linear-gradient(155deg, #2d2119 0%, #443126 55%, #5c3f2e 100%)', color: '#fbf5ee' }}
+          style={{
+            background: 'linear-gradient(155deg, #2d2119 0%, #443126 55%, #5c3f2e 100%)',
+            color: '#fbf5ee',
+            ...shellPadStyle(16, 16),
+          }}
         >
-          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-[#e5c4a8]/30 shrink-0">
+          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-[#e5c4a8]/30 shrink-0" style={headerContainerBoxStyle()}>
             <span
               className="font-bold uppercase tracking-[0.16em] text-[#efd0b4] whitespace-normal break-words"
               style={{ fontSize: pxBackHeading(10.8), color: backHex || undefined }}
@@ -2510,8 +2911,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
           </div>
 
-          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-[8px] py-[3px]">
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]" style={middleGapStyle()}>
+            <div data-card-zone="services-grid" className="grid grid-cols-2 py-[3px]" style={servicesGridStyle(8, 8)}>
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
@@ -2519,9 +2920,17 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                     key={`${svc}-${idx}`}
                     data-card-zone="services-tile"
                     className="flex items-start gap-[7px] px-[8px] py-[6.5px] rounded-[5px] min-w-0"
-                    style={{ backgroundColor: 'rgba(251,245,238,0.1)', border: '1px solid rgba(239,208,180,0.26)' }}
+                    style={servicesTileStyle({ backgroundColor: 'rgba(251,245,238,0.1)', border: '1px solid rgba(239,208,180,0.26)' })}
                   >
-                    <Icon className="w-[13px] h-[13px] text-[#efd0b4] shrink-0 mt-[1px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.2} />
+                    <Icon
+                      className="text-[#efd0b4] shrink-0 mt-[1px]"
+                      style={{
+                        width: svcIconPx(13),
+                        height: svcIconPx(13),
+                        ...(svcIconColor() ? { color: svcIconColor() } : {}),
+                      }}
+                      strokeWidth={2.2}
+                    />
                     <span className="font-semibold text-[#fffaf5] leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
                       {svc}
                     </span>
@@ -2534,7 +2943,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           {showPhotos ? (
             renderPhotoStrip(isSheetRatio ? 56 : 48, '#2d2119')
           ) : (
-            <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t border-[#e5c4a8]/30 text-[10.6px] text-[#f5e1cf] shrink-0">
+            <div
+              data-card-zone="footer"
+              className="flex items-start justify-between gap-2 pt-[6px] border-t border-[#e5c4a8]/30 text-[10.6px] text-[#f5e1cf] shrink-0"
+              style={footerGapStyle()}
+            >
               <span className="font-mono font-semibold tabular-nums max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>{displayPhone}</span>
               <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayAddress ? pxAddress(10.6) : pxEmail(10.6), color: contactHex || undefined }}>{displayAddress || displayEmail}</span>
             </div>
@@ -2554,7 +2967,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         return (
           <div
             className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between px-[16px] py-[11px]"
-            style={{ background: 'linear-gradient(128deg, #071329 0%, #0d2b5c 52%, #194582 100%)' }}
+            style={{
+              background: 'linear-gradient(128deg, #071329 0%, #0d2b5c 52%, #194582 100%)',
+              ...shellPadStyle(16, 11),
+            }}
           >
             {/* Angled platinum-cut facet */}
             <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 504 288" preserveAspectRatio="none" aria-hidden="true">
@@ -2572,7 +2988,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   wordmarkHeightPx: isSheetRatio ? 16 : 14,
                   align: 'left',
                   fallbackClassName: 'font-bold uppercase tracking-[0.05em] leading-[1.06]',
-                  fallbackStyle: { color: '#ffffff', fontSize: fittedTitlePx(21, widthPx - (logoSz + 76), 13) },
+                  fallbackStyle: { color: '#ffffff', fontSize: fittedTitlePx(21, widthPx - (Math.round(logoSz * logoScale) + 76), 13) },
                 })}
                 {displayTagline && (
                   <div
@@ -2585,7 +3001,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
             </div>
 
-            <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 flex-1 min-h-0 mt-[5px] overflow-hidden">
+            <div
+              data-card-zone="middle"
+              className="relative z-10 flex items-center justify-between gap-2.5 flex-1 min-h-0 mt-[5px] overflow-hidden"
+              style={middleGapStyle()}
+            >
               <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
                 {renderProprietorHeader({ nameColor: '#ffffff', roleColor: plat, baseNamePx: 14.6, baseRolePx: 9.2 })}
                 {renderContacts({ mode: 'platinum', compact: true })}
@@ -2600,7 +3020,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
 
             {isFrontOnly && activeServices.length > 0 && (
-              <div className="relative z-10 mt-[4px] pt-[4px] border-t border-white/25 shrink-0">
+              <div
+                className="relative z-10 mt-[4px] pt-[4px] border-t border-white/25 shrink-0"
+                style={frontInlineServicesGapStyle()}
+              >
                 {renderServicesInline('dark')}
               </div>
             )}
@@ -2611,9 +3034,12 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       return (
         <div
           className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between p-[16px]"
-          style={{ background: 'linear-gradient(142deg, #061024 0%, #0d2b5c 58%, #1e3a6e 100%)' }}
+          style={{
+            background: 'linear-gradient(142deg, #061024 0%, #0d2b5c 58%, #1e3a6e 100%)',
+            ...shellPadStyle(16, 16),
+          }}
         >
-          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-slate-300/30 shrink-0">
+          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-slate-300/30 shrink-0" style={headerContainerBoxStyle()}>
             <span
               className="font-bold uppercase tracking-[0.15em] text-slate-200 whitespace-normal break-words"
               style={{ fontSize: pxBackHeading(10.8), color: backHex || undefined }}
@@ -2622,8 +3048,12 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </span>
             {renderLogo(32, 'platinum', 6)}
           </div>
-          <div data-card-zone="middle" className="flex-1 min-h-0 flex items-center justify-between gap-3 my-[2px] py-[4px] overflow-hidden">
-            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[10px] gap-y-[7px] flex-1 min-w-0">
+          <div
+            data-card-zone="middle"
+            className="flex-1 min-h-0 flex items-center justify-between gap-3 my-[2px] py-[4px] overflow-hidden"
+            style={middleGapStyle()}
+          >
+            <div data-card-zone="services-grid" className="grid grid-cols-2 flex-1 min-w-0" style={servicesGridStyle(10, 7)}>
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
@@ -2631,9 +3061,17 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                     key={`${svc}-${idx}`}
                     data-card-zone="services-tile"
                     className="flex items-start gap-[7px] px-[8px] py-[6px] rounded-[5px] min-w-0"
-                    style={{ backgroundColor: 'rgba(255,255,255,0.09)', border: '1px solid rgba(220,228,240,0.22)' }}
+                    style={servicesTileStyle({ backgroundColor: 'rgba(255,255,255,0.09)', border: '1px solid rgba(220,228,240,0.22)' })}
                   >
-                    <Icon className="w-[12.5px] h-[12.5px] text-slate-200 shrink-0 mt-[1px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.2} />
+                    <Icon
+                      className="text-slate-200 shrink-0 mt-[1px]"
+                      style={{
+                        width: svcIconPx(12.5),
+                        height: svcIconPx(12.5),
+                        ...(svcIconColor() ? { color: svcIconColor() } : {}),
+                      }}
+                      strokeWidth={2.2}
+                    />
                     <span className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.2), color: backHex || undefined }}>
                       {svc}
                     </span>
@@ -2643,7 +3081,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
             {renderQr(isSheetRatio ? 70 : 64, 'platinum')}
           </div>
-          <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t border-slate-300/30 text-[10.5px] text-slate-200 shrink-0">
+          <div
+            data-card-zone="footer"
+            className="flex items-start justify-between gap-2 pt-[6px] border-t border-slate-300/30 text-[10.5px] text-slate-200 shrink-0"
+            style={footerGapStyle()}
+          >
             <span className="font-mono font-bold tabular-nums max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.5), color: contactHex || undefined }}>{displayPhone}</span>
             <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayEmail ? pxEmail(10.5) : pxAddress(10.5), color: contactHex || undefined }}>{displayEmail || displayAddress}</span>
           </div>
@@ -2658,23 +3100,27 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       const sienna = '#9E3E22';
       const siennaDeep = '#6B2613';
       if (side === 'front') {
-        const bandW = isSheetRatio ? 156 : 144;
+        const bandW = Math.round(
+          (isSheetRatio ? 156 : 144) *
+            (photosScale < 1 ? Math.max(0.82, photosScale) : Math.min(1.22, 1 + (photosScale - 1) * 0.44))
+        );
+        const logoSz = isSheetRatio ? 46 : 42;
         const qrSize = isSheetRatio ? 74 : 66;
         return (
           <div
             className="relative w-full h-full overflow-hidden flex"
             style={{ background: 'linear-gradient(155deg, #fbf7f2 0%, #f3ebe0 100%)', color: '#2b1c15' }}
           >
-            <div className="flex-1 min-w-0 flex flex-col justify-between px-[15px] py-[11px]">
+            <div className="flex-1 min-w-0 flex flex-col justify-between px-[15px] py-[11px]" style={shellPadStyle(15, 11)}>
               <div className="flex items-center gap-[9px] shrink-0" {...dragPropsHeader}>
-                {renderLogo(isSheetRatio ? 46 : 42, 'subtle', 8)}
+                {renderLogo(logoSz, 'subtle', 8)}
                 <div className="min-w-0 flex-1">
                   {renderBrandTitle({
                     surface: 'light-surface',
                     wordmarkHeightPx: isSheetRatio ? 15 : 13.5,
                     align: 'left',
                     fallbackClassName: 'font-bold uppercase tracking-[0.04em] leading-[1.06]',
-                    fallbackStyle: { color: siennaDeep, fontSize: fittedTitlePx(19.5, widthPx - (bandW + 84), 12) },
+                    fallbackStyle: { color: siennaDeep, fontSize: fittedTitlePx(19.5, widthPx - (bandW + Math.round(logoSz * logoScale) + 40), 12) },
                   })}
                   {displayTagline && (
                     <div
@@ -2687,7 +3133,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 </div>
               </div>
 
-              <div data-card-zone="divider" className="h-[1px] w-full my-[4px] shrink-0" style={{ backgroundColor: 'rgba(158,62,34,0.28)' }} />
+              <div
+                data-card-zone="divider"
+                className="h-[1px] w-full my-[4px] shrink-0"
+                style={{ backgroundColor: 'rgba(158,62,34,0.28)', ...dividerGapStyle() }}
+              />
 
               <div data-card-zone="middle" className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px] overflow-hidden" {...dragPropsBody}>
                 {renderProprietorHeader({ nameColor: '#2b1c15', roleColor: sienna, baseNamePx: 14.4, baseRolePx: 9, stacked: true })}
@@ -2695,7 +3145,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div className="mt-[4px] pt-[3.5px] border-t border-[#9e3e22]/25 shrink-0">
+                <div
+                  className="mt-[4px] pt-[3.5px] border-t border-[#9e3e22]/25 shrink-0"
+                  style={frontInlineServicesGapStyle()}
+                >
                   {renderServicesInline('terracotta')}
                 </div>
               )}
@@ -2712,7 +3165,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 {firm.shortName}
               </div>
               {showPhotos ? (
-                <div className="w-full flex-1 my-[7px] rounded-[5px] overflow-hidden border border-white/25 min-h-[40px]">
+                <div
+                  data-card-photo-box=""
+                  className="w-full flex-1 my-[7px] rounded-[5px] overflow-hidden border border-white/25 min-h-[40px]"
+                  style={photoBoxFlexStyle()}
+                >
                   <CardImg src={galleryPhotos[0]} alt={displayName} className="w-full h-full object-cover block" />
                 </div>
               ) : (
@@ -2735,9 +3192,13 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       return (
         <div
           className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[16px]"
-          style={{ background: `linear-gradient(145deg, ${sienna} 0%, ${siennaDeep} 100%)`, color: '#fff8f4' }}
+          style={{
+            background: `linear-gradient(145deg, ${sienna} 0%, ${siennaDeep} 100%)`,
+            color: '#fff8f4',
+            ...shellPadStyle(16, 16),
+          }}
         >
-          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-white/25 shrink-0">
+          <div className="flex items-start justify-between gap-3 pb-[6px] border-b border-white/25 shrink-0" style={headerContainerBoxStyle()}>
             <span
               className="font-bold uppercase tracking-[0.15em] text-[#fcd9cc] whitespace-normal break-words"
               style={{ fontSize: pxBackHeading(10.8), color: backHex || undefined }}
@@ -2746,8 +3207,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </span>
             {renderLogo(32, 'white', 6)}
           </div>
-          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-[8px] py-[3px]">
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]" style={middleGapStyle()}>
+            <div data-card-zone="services-grid" className="grid grid-cols-2 py-[3px]" style={servicesGridStyle(8, 8)}>
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
@@ -2755,9 +3216,17 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                     key={`${svc}-${idx}`}
                     data-card-zone="services-tile"
                     className="flex items-start gap-[7px] px-[8px] py-[6.5px] rounded-[5px] min-w-0"
-                    style={{ backgroundColor: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.22)' }}
+                    style={servicesTileStyle({ backgroundColor: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.22)' })}
                   >
-                    <Icon className="w-[13px] h-[13px] text-[#fcd9cc] shrink-0 mt-[1px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.2} />
+                    <Icon
+                      className="text-[#fcd9cc] shrink-0 mt-[1px]"
+                      style={{
+                        width: svcIconPx(13),
+                        height: svcIconPx(13),
+                        ...(svcIconColor() ? { color: svcIconColor() } : {}),
+                      }}
+                      strokeWidth={2.2}
+                    />
                     <span className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
                       {svc}
                     </span>
@@ -2766,7 +3235,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               })}
             </div>
           </div>
-          <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t border-white/25 text-[10.6px] text-[#fce7df] shrink-0">
+          <div
+            data-card-zone="footer"
+            className="flex items-start justify-between gap-2 pt-[6px] border-t border-white/25 text-[10.6px] text-[#fce7df] shrink-0"
+            style={footerGapStyle()}
+          >
             <span className="font-mono font-bold tabular-nums max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>{displayPhone}</span>
             <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayAddress ? pxAddress(10.6) : pxEmail(10.6), color: contactHex || undefined }}>{displayAddress || displayEmail}</span>
           </div>
@@ -2784,7 +3257,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
         return (
           <div
             className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between px-[16px] py-[11px]"
-            style={{ backgroundColor: '#12151B' }}
+            style={{ backgroundColor: '#12151B', ...shellPadStyle(16, 11) }}
           >
             <div
               className="absolute inset-0 pointer-events-none"
@@ -2814,7 +3287,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                   wordmarkHeightPx: isSheetRatio ? 16 : 14,
                   align: 'left',
                   fallbackClassName: 'font-bold uppercase tracking-[0.04em] leading-[1.06]',
-                  fallbackStyle: { color: '#ffffff', fontSize: fittedTitlePx(21, widthPx - (logoSz + 80), 13) },
+                  fallbackStyle: { color: '#ffffff', fontSize: fittedTitlePx(21, widthPx - (Math.round(logoSz * logoScale) + 80), 13) },
                 })}
                 {displayTagline && (
                   <div
@@ -2827,7 +3300,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
             </div>
 
-            <div data-card-zone="divider" className="relative z-10 h-[1px] ml-[4px] my-[4px] shrink-0" style={{ background: `linear-gradient(90deg, ${accentLight} 0%, rgba(255,255,255,0.12) 100%)` }} />
+            <div
+              data-card-zone="divider"
+              className="relative z-10 h-[1px] ml-[4px] my-[4px] shrink-0"
+              style={{
+                background: `linear-gradient(90deg, ${accentLight} 0%, rgba(255,255,255,0.12) 100%)`,
+                ...dividerGapStyle(),
+              }}
+            />
 
             <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 pl-[4px] flex-1 min-h-0 overflow-hidden">
               <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
@@ -2844,7 +3324,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
 
             {isFrontOnly && activeServices.length > 0 && (
-              <div className="relative z-10 ml-[4px] mt-[3.5px] pt-[3.5px] border-t border-white/18 shrink-0">
+              <div
+                className="relative z-10 ml-[4px] mt-[3.5px] pt-[3.5px] border-t border-white/18 shrink-0"
+                style={frontInlineServicesGapStyle()}
+              >
                 {renderServicesInline('dark')}
               </div>
             )}
@@ -2855,10 +3338,13 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       return (
         <div
           className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between p-[16px]"
-          style={{ background: `linear-gradient(135deg, #0d1016 0%, #19202b 60%, ${accentDeep} 135%)` }}
+          style={{
+            background: `linear-gradient(135deg, #0d1016 0%, #19202b 60%, ${accentDeep} 135%)`,
+            ...shellPadStyle(16, 16),
+          }}
         >
           <div className="absolute left-0 top-0 bottom-0 w-[6px]" style={{ backgroundColor: accent }} />
-          <div className="flex items-start justify-between gap-3 pl-[4px] pb-[6px] border-b border-white/15 shrink-0">
+          <div className="flex items-start justify-between gap-3 pl-[4px] pb-[6px] border-b border-white/15 shrink-0" style={headerContainerBoxStyle()}>
             <span
               className="font-bold uppercase tracking-[0.15em] whitespace-normal break-words"
               style={{ color: backHex || accentLight, fontSize: pxBackHeading(10.8) }}
@@ -2867,8 +3353,8 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </span>
             {renderLogo(30, 'white', 6)}
           </div>
-          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-[8px] pl-[4px] py-[3px]">
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]" style={middleGapStyle()}>
+            <div data-card-zone="services-grid" className="grid grid-cols-2 pl-[4px] py-[3px]" style={servicesGridStyle(8, 8)}>
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
@@ -2876,9 +3362,13 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                     key={`${svc}-${idx}`}
                     data-card-zone="services-tile"
                     className="flex items-start gap-[7px] px-[8px] py-[6px] rounded-[5px] min-w-0"
-                    style={{ backgroundColor: 'rgba(255,255,255,0.06)', border: `1px solid ${hexAlpha(accent, 0.35)}` }}
+                    style={servicesTileStyle({ backgroundColor: 'rgba(255,255,255,0.06)', border: `1px solid ${hexAlpha(accent, 0.35)}` })}
                   >
-                    <Icon className="w-[12.5px] h-[12.5px] shrink-0 mt-[1px]" style={{ color: svcIconColor(accentLight) }} strokeWidth={2.2} />
+                    <Icon
+                      className="shrink-0 mt-[1px]"
+                      style={{ width: svcIconPx(12.5), height: svcIconPx(12.5), color: svcIconColor(accentLight) }}
+                      strokeWidth={2.2}
+                    />
                     <span className="font-semibold text-white leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
                       {svc}
                     </span>
@@ -2887,7 +3377,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               })}
             </div>
           </div>
-          <div data-card-zone="footer" className="flex items-start justify-between gap-2 pl-[4px] pt-[6px] border-t border-white/15 text-[10.6px] text-slate-300 shrink-0">
+          <div
+            data-card-zone="footer"
+            className="flex items-start justify-between gap-2 pl-[4px] pt-[6px] border-t border-white/15 text-[10.6px] text-slate-300 shrink-0"
+            style={footerGapStyle()}
+          >
             <span className="font-mono font-bold tabular-nums text-white max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>{displayPhone}</span>
             <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayAddress ? pxAddress(10.6) : pxEmail(10.6), color: contactHex || undefined }}>{displayAddress || displayEmail}</span>
           </div>
@@ -2902,6 +3396,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       if (side === 'front') {
         const railW = isSheetRatio ? 112 : 104;
         const qrSize = isSheetRatio ? 74 : 66;
+        const ringSz = Math.round(Math.max(40, Math.min(82, 54 * logoScale)));
         return (
           <div
             className="relative w-full h-full overflow-hidden flex"
@@ -2917,8 +3412,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               }}
             >
               <div
-                className="w-[54px] h-[54px] rounded-full flex items-center justify-center font-bold tracking-wider"
+                className="rounded-full flex items-center justify-center font-bold tracking-wider"
                 style={{
+                  width: `${ringSz}px`,
+                  height: `${ringSz}px`,
                   border: `1.8px solid ${accent}`,
                   boxShadow: `inset 0 0 0 3px #ffffff, inset 0 0 0 4px ${hexAlpha(accent, 0.25)}`,
                   color: accentDeep,
@@ -2937,7 +3434,7 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 )}
             </div>
 
-            <div className="flex-1 min-w-0 flex flex-col justify-between px-[16px] py-[12px]">
+            <div className="flex-1 min-w-0 flex flex-col justify-between px-[16px] py-[12px]" style={shellPadStyle(16, 12)}>
               <div className="min-w-0 shrink-0" {...dragPropsHeader}>
                 {renderBrandTitle({
                   surface: 'light-surface',
@@ -2956,7 +3453,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
                 )}
               </div>
 
-              <div data-card-zone="divider" className="w-[38px] h-[2px] my-[4px] shrink-0" style={{ backgroundColor: accent }} />
+              <div
+                data-card-zone="divider"
+                className="w-[38px] h-[2px] my-[4px] shrink-0"
+                style={{ backgroundColor: accent, ...dividerGapStyle() }}
+              />
 
               <div data-card-zone="middle" className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px] overflow-hidden" {...dragPropsBody}>
                 {renderProprietorHeader({ nameColor: '#0f172a', roleColor: '#475569', baseNamePx: 14.5, baseRolePx: 9 })}
@@ -2964,7 +3465,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               </div>
 
               {isFrontOnly && activeServices.length > 0 && (
-                <div className="mt-[4px] pt-[3.5px] border-t border-slate-200 shrink-0">
+                <div
+                  className="mt-[4px] pt-[3.5px] border-t border-slate-200 shrink-0"
+                  style={frontInlineServicesGapStyle()}
+                >
                   {renderServicesInline('light')}
                 </div>
               )}
@@ -2976,10 +3480,14 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       return (
         <div
           className="relative w-full h-full overflow-hidden flex flex-col justify-between p-[16px]"
-          style={{ background: 'linear-gradient(155deg, #f8fafc 0%, #e9eef5 100%)', color: '#0f172a' }}
+          style={{
+            background: 'linear-gradient(155deg, #f8fafc 0%, #e9eef5 100%)',
+            color: '#0f172a',
+            ...shellPadStyle(16, 16),
+          }}
         >
           <div className="absolute left-0 right-0 top-0 h-[4px]" style={{ backgroundColor: accent }} />
-          <div className="flex items-center justify-between gap-3 pb-[6px] border-b border-slate-300/70 shrink-0">
+          <div className="flex items-center justify-between gap-3 pb-[6px] border-b border-slate-300/70 shrink-0" style={headerContainerBoxStyle()}>
             <span
               className="font-bold uppercase tracking-[0.16em] whitespace-normal break-words"
               style={{ color: backHex || accent, fontSize: pxBackHeading(10.8) }}
@@ -2993,13 +3501,17 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               {monogram}
             </span>
           </div>
-          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-            <div data-card-zone="services-grid" className="grid grid-cols-2 gap-x-[12px] gap-y-[8px] py-[3px]">
+          <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]" style={middleGapStyle()}>
+            <div data-card-zone="services-grid" className="grid grid-cols-2 py-[3px]" style={servicesGridStyle(12, 8)}>
               {activeServices.map((svc, idx) => {
                 const Icon = getServiceIcon(svc);
                 return (
                   <div key={`${svc}-${idx}`} className="flex items-start gap-[7px] min-w-0">
-                    <Icon className="w-[12.5px] h-[12.5px] shrink-0 mt-[1.5px]" style={{ color: svcIconColor(accent) }} strokeWidth={2.2} />
+                    <Icon
+                      className="shrink-0 mt-[1.5px]"
+                      style={{ width: svcIconPx(12.5), height: svcIconPx(12.5), color: svcIconColor(accent) }}
+                      strokeWidth={2.2}
+                    />
                     <span className="font-semibold text-slate-800 leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: pxServices(11.4), color: backHex || undefined }}>
                       {svc}
                     </span>
@@ -3008,7 +3520,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               })}
             </div>
           </div>
-          <div data-card-zone="footer" className="flex items-start justify-between gap-2 pt-[6px] border-t border-slate-300/70 text-[10.6px] text-slate-700 shrink-0">
+          <div
+            data-card-zone="footer"
+            className="flex items-start justify-between gap-2 pt-[6px] border-t border-slate-300/70 text-[10.6px] text-slate-700 shrink-0"
+            style={footerGapStyle()}
+          >
             <span className="font-mono font-bold tabular-nums text-slate-900 max-w-[44%] whitespace-normal break-words" style={{ fontSize: pxPhone(10.6), color: contactHex || undefined }}>{displayPhone}</span>
             <span className="min-w-0 flex-1 text-right whitespace-normal break-words [overflow-wrap:anywhere]" style={{ fontSize: displayAddress ? pxAddress(10.6) : pxEmail(10.6), color: contactHex || undefined }}>{displayAddress || displayEmail}</span>
           </div>
@@ -3021,12 +3537,15 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
     // =========================================================================
     if (side === 'front') {
       const logoSz = isSheetRatio ? 50 : 46;
-      const headerAvailW = widthPx - (logoSz + 76);
+      const headerAvailW = widthPx - (Math.round(logoSz * logoScale) + 76);
       const qrSize = isSheetRatio ? 78 : 70;
       return (
         <div
           className="relative w-full h-full overflow-hidden text-white flex flex-col justify-between px-[16px] py-[11px]"
-          style={{ background: 'linear-gradient(155deg, #0b1220 0%, #111c33 58%, #0f172a 100%)' }}
+          style={{
+            background: 'linear-gradient(155deg, #0b1220 0%, #111c33 58%, #0f172a 100%)',
+            ...shellPadStyle(16, 11),
+          }}
         >
           <svg className="absolute bottom-0 left-0 right-0 w-full h-[88px] pointer-events-none" viewBox="0 0 504 88" preserveAspectRatio="none" aria-hidden="true">
             <path d="M0,44 C140,8 310,78 504,20 L504,88 L0,88 Z" fill={accent} fillOpacity="0.92" />
@@ -3059,7 +3578,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
           </div>
 
-          <div data-card-zone="middle" className="relative z-10 flex items-center justify-between gap-2.5 flex-1 min-h-0 my-[3px] overflow-hidden">
+          <div
+            data-card-zone="middle"
+            className="relative z-10 flex items-center justify-between gap-2.5 flex-1 min-h-0 my-[3px] overflow-hidden"
+            style={middleGapStyle()}
+          >
             <div className="min-w-0 flex-1 flex flex-col justify-center gap-[3.5px]" {...dragPropsBody}>
               {renderProprietorHeader({ nameColor: '#ffffff', roleColor: '#e2e8f0', baseNamePx: 14.8, baseRolePx: 9.4 })}
               {renderContacts({ mode: 'dark', compact: true })}
@@ -3079,7 +3602,10 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           </div>
 
           {isFrontOnly && activeServices.length > 0 && (
-            <div className="relative z-10 pt-[4px] border-t border-white/25 shrink-0">
+            <div
+              className="relative z-10 pt-[4px] border-t border-white/25 shrink-0"
+              style={frontInlineServicesGapStyle()}
+            >
               {renderServicesInline('dark')}
             </div>
           )}
@@ -3092,8 +3618,12 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
       <div className="relative w-full h-full bg-white overflow-hidden flex">
         {showPhotos && (
           <div
-            className="relative w-[178px] h-full shrink-0 p-[9px]"
-            style={{ background: `linear-gradient(165deg, ${accentDeep} 0%, ${accentDark} 100%)` }}
+            data-card-photo-box=""
+            className="relative h-full shrink-0 p-[9px]"
+            style={{
+              width: `${Math.round(178 * photosScale)}px`,
+              background: `linear-gradient(165deg, ${accentDeep} 0%, ${accentDark} 100%)`,
+            }}
           >
             <div
               className="w-full h-full rounded-[6px] overflow-hidden grid gap-[3px]"
@@ -3114,11 +3644,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
           </div>
         )}
 
-        <div className="flex-1 min-w-0 p-[14px] flex flex-col justify-between bg-white">
+        <div className="flex-1 min-w-0 p-[14px] flex flex-col justify-between bg-white" style={shellPadStyle(14, 14)}>
           <div className="min-h-0 flex-1 flex flex-col overflow-hidden">
             <div
               className="flex items-center justify-between gap-2 pb-[5px] border-b shrink-0"
-              style={{ borderColor: accentBorder }}
+              style={{ borderColor: accentBorder, ...headerContainerBoxStyle() }}
             >
               <div
                 className="font-bold uppercase tracking-[0.12em] whitespace-normal break-words"
@@ -3129,17 +3659,31 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
               {renderLogo(32, 'subtle', 6)}
             </div>
 
-            <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]">
-              <div data-card-zone="services-grid" className="py-[3px] space-y-[5px]">
+            <div data-card-zone="middle" className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden my-[2px]" style={middleGapStyle()}>
+              <div
+                data-card-zone="services-grid"
+                className="py-[3px] flex flex-col"
+                style={{
+                  rowGap: `${fitTight ? 2.5 : customServiceGapPx ?? 5}px`,
+                  ...(servicesBoxScale < 0.99 ? { maxWidth: `${Math.round(servicesBoxScale * 100)}%` } : {}),
+                }}
+              >
                 {activeServices.map((svc, idx) => {
                   const Icon = getServiceIcon(svc);
                   return (
                     <div key={`${svc}-${idx}`} className="flex items-start gap-[7px] min-w-0">
                       <span
-                        className="w-[18px] h-[18px] rounded-[4px] flex items-center justify-center shrink-0 text-white mt-[0.5px]"
-                        style={{ backgroundColor: accent }}
+                        className="rounded-[4px] flex items-center justify-center shrink-0 text-white mt-[0.5px]"
+                        style={{ backgroundColor: accent, width: svcIconPx(18), height: svcIconPx(18) }}
                       >
-                        <Icon className="w-[11px] h-[11px]" style={svcIconColor() ? { color: svcIconColor() } : undefined} strokeWidth={2.3} />
+                        <Icon
+                          style={{
+                            width: svcIconPx(11),
+                            height: svcIconPx(11),
+                            ...(svcIconColor() ? { color: svcIconColor() } : {}),
+                          }}
+                          strokeWidth={2.3}
+                        />
                       </span>
                       <span
                         className="font-semibold text-slate-800 leading-[1.18] min-w-0 flex-1 whitespace-normal break-words [overflow-wrap:anywhere]"
@@ -3154,7 +3698,11 @@ export const BusinessCardFace: React.FC<BusinessCardFaceProps> = ({
             </div>
           </div>
 
-          <div data-card-zone="footer" className="flex items-end justify-between gap-2.5 pt-[5px] border-t border-slate-100 shrink-0">
+          <div
+            data-card-zone="footer"
+            className="flex items-end justify-between gap-2.5 pt-[5px] border-t border-slate-100 shrink-0"
+            style={footerGapStyle()}
+          >
             <div className="min-w-0 flex-1">
               {displayPhone && (
                 <div

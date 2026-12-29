@@ -68,8 +68,9 @@ body {
 }
 
 .card-fit-tight [data-card-zone="services-grid"] {
-  row-gap: 3.5px !important;
-  column-gap: 7px !important;
+  grid-auto-rows: max-content;
+  row-gap: 3px !important;
+  column-gap: 6.5px !important;
   padding-top: 2px !important;
   padding-bottom: 2px !important;
 }
@@ -83,15 +84,16 @@ body {
 
 .card-fit-tight [data-card-zone="services-inline"] {
   row-gap: 2px !important;
-  column-gap: 7px !important;
+  column-gap: 6.5px !important;
 }
 
 .card-fit-tight [data-card-zone="contacts"] {
+  row-gap: 1.5px !important;
   gap: 1.5px !important;
 }
 
 .card-fit-tight [data-card-zone="contacts"] > * + * {
-  margin-top: 1.5px !important;
+  margin-top: 0 !important;
 }
 
 .card-fit-tight [data-card-zone="divider"] {

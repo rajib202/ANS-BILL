@@ -338,14 +338,48 @@ service cloud.firestore {
         && f >= -100 && f <= 100;
     }
 
+    function isValidCardContainerScales(m) {
+      let a = m.get('logoScale', 1);
+      let b = m.get('photosScale', 1);
+      let c = m.get('headerScale', 1);
+      let d = m.get('servicesBoxScale', 1);
+      let e = m.get('contactsBoxScale', 1);
+      return m is map && (
+        m.size() == 0 || (
+          m.keys().hasOnly(['logoScale', 'photosScale', 'headerScale', 'servicesBoxScale', 'contactsBoxScale'])
+          && a >= 0.55 && a <= 1.65
+          && b >= 0.6 && b <= 1.5
+          && c >= 0.75 && c <= 1.35
+          && d >= 0.7 && d <= 1.35
+          && e >= 0.75 && e <= 1.35
+        )
+      );
+    }
+
+    function isValidCardSpacing(m) {
+      let a = m.get('cardPaddingPx', 15);
+      let b = m.get('sectionGapPx', 5);
+      let c = m.get('serviceGapPx', 7);
+      return m is map && (
+        m.size() == 0 || (
+          m.keys().hasOnly(['cardPaddingPx', 'sectionGapPx', 'serviceGapPx'])
+          && a >= 6 && a <= 26
+          && b >= 1 && b <= 16
+          && c >= 1 && c <= 18
+        )
+      );
+    }
+
     function isValidCardStyleConfig(s) {
       let ls = s.get('lineSizesPx', {});
       let tc = s.get('textColors', {});
+      let cs = s.get('containerScales', {});
+      let sp = s.get('spacing', {});
       return s is map
         && s.keys().hasOnly([
           'fontFamily', 'titleScale', 'nameScale', 'contactScale', 'servicesScale',
           'headerX', 'headerY', 'bodyX', 'bodyY', 'qrSizeScale', 'qrX', 'qrY',
-          'lineSizesPx', 'textColors', 'matchIconsToText'
+          'lineSizesPx', 'textColors', 'matchIconsToText', 'containerScales', 'spacing'
         ])
         && s.fontFamily in [
           'plus-jakarta', 'outfit', 'dm-sans', 'manrope', 'oswald',
@@ -355,7 +389,9 @@ service cloud.firestore {
         && isValidCardScales(s)
         && isValidCardOffsets(s)
         && isValidCardLineSizesPx(ls)
-        && isValidCardTextColors(tc);
+        && isValidCardTextColors(tc)
+        && isValidCardContainerScales(cs)
+        && isValidCardSpacing(sp);
     }
 
     function isOptionalCardDataUrl(v) {

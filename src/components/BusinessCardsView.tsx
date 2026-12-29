@@ -24,12 +24,14 @@ import {
 import {
   BusinessCardDraft,
   BusinessProfile,
+  CardContainerScaleKey,
   CardCutGuideMode,
   CardLayoutMode,
   CardLineSizeKey,
   CardPrintOrientation,
   CardSheetSideMode,
   CardSideView,
+  CardSpacingKey,
   CardStyleConfig,
   CardTextColorKey,
   SavedBusinessCard,
@@ -40,14 +42,17 @@ import { joinAddressLines, splitAddressLines } from '../lib/addressLines';
 import {
   BUSINESS_CARD_TEMPLATES,
   CARD_ACCENT_PRESETS,
+  CARD_CONTAINER_SCALE_BOUNDS,
   CARD_FONT_OPTIONS,
   CARD_LINE_SIZE_MAX,
   CARD_LINE_SIZE_MIN,
   CARD_LINE_SIZE_STEP,
+  CARD_SPACING_BOUNDS,
   CARD_TEXT_COLOR_PRESETS,
   DEFAULT_CARD_STYLE_CONFIG,
   clampHalfPx,
   getCardLineAutoDefaults,
+  getCardSpacingAutoDefaults,
   isDefaultCardStyle,
   normalizeCardStyleConfig,
   normalizeHexColor,
@@ -141,17 +146,31 @@ interface CardLineSizeRowProps {
   customPx?: number;
   autoPx: number;
   accentHex: string;
+  min?: number;
+  max?: number;
+  step?: number;
   onChangePx: (px: number) => void;
   onResetAuto: () => void;
 }
 
 const formatPxVal = (n: number) => (Number.isInteger(n) ? `${n}` : n.toFixed(1));
 
+const clampSteppedRange = (val: unknown, min: number, max: number): number | undefined => {
+  if (val === undefined || val === null || val === '') return undefined;
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return undefined;
+  const clamped = Math.min(max, Math.max(min, num));
+  return Math.round(clamped * 2) / 2;
+};
+
 const CardLineSizeRow: React.FC<CardLineSizeRowProps> = ({
   label,
   customPx,
   autoPx,
   accentHex,
+  min = CARD_LINE_SIZE_MIN,
+  max = CARD_LINE_SIZE_MAX,
+  step = CARD_LINE_SIZE_STEP,
   onChangePx,
   onResetAuto,
 }) => {
@@ -173,7 +192,7 @@ const CardLineSizeRow: React.FC<CardLineSizeRowProps> = ({
       setDraftText(formatPxVal(autoPx));
       return;
     }
-    const snapped = clampHalfPx(trimmed);
+    const snapped = clampSteppedRange(trimmed, min, max);
     if (snapped !== undefined) {
       onChangePx(snapped);
       setDraftText(formatPxVal(snapped));
@@ -197,11 +216,11 @@ const CardLineSizeRow: React.FC<CardLineSizeRowProps> = ({
           <div className="relative flex items-center">
             <input
               type="number"
-              min={CARD_LINE_SIZE_MIN}
-              max={CARD_LINE_SIZE_MAX}
-              step={CARD_LINE_SIZE_STEP}
+              min={min}
+              max={max}
+              step={step}
               value={draftText}
-              aria-label={`${label} font size in px`}
+              aria-label={`${label} in px`}
               onFocus={(e) => {
                 setFocused(true);
                 e.currentTarget.select();
@@ -211,7 +230,7 @@ const CardLineSizeRow: React.FC<CardLineSizeRowProps> = ({
                 setDraftText(next);
                 if (next === '' || next.endsWith('.')) return;
                 const parsed = Number(next);
-                if (Number.isFinite(parsed) && parsed >= CARD_LINE_SIZE_MIN && parsed <= CARD_LINE_SIZE_MAX) {
+                if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
                   onChangePx(Math.round(parsed * 2) / 2);
                 }
               }}
@@ -251,18 +270,109 @@ const CardLineSizeRow: React.FC<CardLineSizeRowProps> = ({
       </div>
       <input
         type="range"
-        min={CARD_LINE_SIZE_MIN}
-        max={CARD_LINE_SIZE_MAX}
-        step={CARD_LINE_SIZE_STEP}
+        min={min}
+        max={max}
+        step={step}
         value={effectivePx}
-        aria-label={`${label} font size slider`}
+        aria-label={`${label} slider`}
         onChange={(e) => {
-          const snapped = clampHalfPx(e.target.value);
+          const snapped = clampSteppedRange(e.target.value, min, max);
           if (snapped !== undefined) onChangePx(snapped);
         }}
         className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer"
         style={{ accentColor: accentHex }}
       />
+    </div>
+  );
+};
+
+interface ContainerScaleRowProps {
+  label: string;
+  hint?: string;
+  valueScale: number;
+  min: number;
+  max: number;
+  step: number;
+  accentHex: string;
+  hiddenAction?: { onEnable: () => void };
+  onChangeScale: (scale: number) => void;
+  onResetAuto: () => void;
+}
+
+const ContainerScaleRow: React.FC<ContainerScaleRowProps> = ({
+  label,
+  hint,
+  valueScale,
+  min,
+  max,
+  step,
+  accentHex,
+  hiddenAction,
+  onChangeScale,
+  onResetAuto,
+}) => {
+  const isCustom = Math.abs(valueScale - 1) >= 0.005;
+  const pct = Math.round(valueScale * 100);
+
+  return (
+    <div className="space-y-1 py-2 first:pt-0 last:pb-0">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-1.5 min-w-0">
+          <span className="text-[11.5px] font-medium text-slate-800 truncate">{label}</span>
+          {hint && <span className="text-[10px] text-slate-400 truncate">{hint}</span>}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {hiddenAction ? (
+            <button
+              type="button"
+              onClick={hiddenAction.onEnable}
+              className="text-[10.5px] font-semibold text-slate-700 underline hover:text-slate-950 cursor-pointer"
+            >
+              Hidden · Show
+            </button>
+          ) : (
+            <>
+              <span
+                className={`text-[11px] font-mono tabular-nums ${
+                  isCustom ? 'font-semibold text-slate-900' : 'text-slate-500'
+                }`}
+              >
+                {pct}%
+              </span>
+              <button
+                type="button"
+                disabled={!isCustom}
+                onClick={onResetAuto}
+                className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded transition-colors whitespace-nowrap shrink-0 ${
+                  isCustom
+                    ? 'text-slate-700 hover:text-slate-950 hover:bg-slate-100 cursor-pointer'
+                    : 'text-slate-300 cursor-default'
+                }`}
+              >
+                Auto
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {!hiddenAction && (
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={valueScale}
+          aria-label={`${label} container size`}
+          onChange={(e) => {
+            const num = Number(e.target.value);
+            if (Number.isFinite(num)) {
+              onChangeScale(Math.round(num * 100) / 100);
+            }
+          }}
+          className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer"
+          style={{ accentColor: accentHex }}
+        />
+      )}
     </div>
   );
 };
@@ -658,6 +768,45 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
       matchIconsToText: undefined,
     });
   };
+  const autoSpacingDefaults = getCardSpacingAutoDefaults(draft.templateId);
+  const customContainerScaleCount =
+    (styleCfg.containerScales ? Object.keys(styleCfg.containerScales).length : 0) +
+    (Math.abs(styleCfg.qrSizeScale - 1) >= 0.005 ? 1 : 0);
+  const customSpacingCount = styleCfg.spacing ? Object.keys(styleCfg.spacing).length : 0;
+
+  const updateContainerScale = (key: CardContainerScaleKey, val: number | undefined) => {
+    const nextScales = { ...(styleCfg.containerScales || {}) };
+    if (val === undefined || Math.abs(val - 1) < 0.005) {
+      delete nextScales[key];
+    } else {
+      nextScales[key] = Math.round(val * 100) / 100;
+    }
+    updateStyle({
+      containerScales: Object.keys(nextScales).length > 0 ? nextScales : undefined,
+    });
+  };
+  const resetAllContainerScales = () => {
+    updateStyle({
+      containerScales: undefined,
+      qrSizeScale: 1,
+    });
+  };
+  const updateSpacing = (key: CardSpacingKey, px: number | undefined) => {
+    const nextSpacing = { ...(styleCfg.spacing || {}) };
+    if (px === undefined) {
+      delete nextSpacing[key];
+    } else {
+      const { min, max } = CARD_SPACING_BOUNDS[key];
+      nextSpacing[key] = Math.round(Math.min(max, Math.max(min, px)) * 2) / 2;
+    }
+    updateStyle({
+      spacing: Object.keys(nextSpacing).length > 0 ? nextSpacing : undefined,
+    });
+  };
+  const resetAllSpacing = () => {
+    updateStyle({ spacing: undefined });
+  };
+
   const resetStyle = () => {
     onChangeDraft({
       ...draft,
@@ -1095,9 +1244,9 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
               {/* Top reset row */}
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="text-xs font-semibold text-slate-800">Typography &amp; Positioning</div>
+                  <div className="text-xs font-semibold text-slate-800">Typography, Containers &amp; Layout</div>
                   <div className="text-[11px] text-slate-500">
-                    Customize fonts, sizes, QR size, and X/Y placement
+                    Fonts, sizes, container scales, spacing, and X/Y placement
                   </div>
                 </div>
                 <button
@@ -1274,6 +1423,158 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
                 </label>
               </div>
 
+              {/* Container Sizes (Logo, Photos, QR, Header, Services, Contacts) */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xs font-semibold text-slate-800">Container Sizes</span>
+                    <span className="text-[10.5px] text-slate-400">6 blocks</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={customContainerScaleCount === 0}
+                    onClick={resetAllContainerScales}
+                    className={`text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      customContainerScaleCount > 0
+                        ? 'text-slate-600 hover:text-slate-950 cursor-pointer'
+                        : 'text-slate-300 cursor-default'
+                    }`}
+                  >
+                    Reset all to Auto
+                  </button>
+                </div>
+
+                <div className="divide-y divide-slate-100">
+                  <ContainerScaleRow
+                    label="Logo"
+                    hint="Emblem box"
+                    valueScale={styleCfg.containerScales?.logoScale ?? 1}
+                    min={CARD_CONTAINER_SCALE_BOUNDS.logoScale.min}
+                    max={CARD_CONTAINER_SCALE_BOUNDS.logoScale.max}
+                    step={CARD_CONTAINER_SCALE_BOUNDS.logoScale.step}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    hiddenAction={!draft.showLogo ? { onEnable: () => updateField('showLogo', true) } : undefined}
+                    onChangeScale={(val) => updateContainerScale('logoScale', val)}
+                    onResetAuto={() => updateContainerScale('logoScale', undefined)}
+                  />
+                  <ContainerScaleRow
+                    label="Photos"
+                    hint="Gallery & bands"
+                    valueScale={styleCfg.containerScales?.photosScale ?? 1}
+                    min={CARD_CONTAINER_SCALE_BOUNDS.photosScale.min}
+                    max={CARD_CONTAINER_SCALE_BOUNDS.photosScale.max}
+                    step={CARD_CONTAINER_SCALE_BOUNDS.photosScale.step}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    hiddenAction={!draft.showPhotos ? { onEnable: () => updateField('showPhotos', true) } : undefined}
+                    onChangeScale={(val) => updateContainerScale('photosScale', val)}
+                    onResetAuto={() => updateContainerScale('photosScale', undefined)}
+                  />
+                  <ContainerScaleRow
+                    label="QR Code"
+                    hint="Scan box"
+                    valueScale={styleCfg.qrSizeScale}
+                    min={0.55}
+                    max={1.6}
+                    step={0.05}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    hiddenAction={!draft.showQr ? { onEnable: () => updateField('showQr', true) } : undefined}
+                    onChangeScale={(val) => updateStyle({ qrSizeScale: val })}
+                    onResetAuto={() => updateStyle({ qrSizeScale: 1 })}
+                  />
+                  <ContainerScaleRow
+                    label="Header"
+                    hint="Title & tagline"
+                    valueScale={styleCfg.containerScales?.headerScale ?? 1}
+                    min={CARD_CONTAINER_SCALE_BOUNDS.headerScale.min}
+                    max={CARD_CONTAINER_SCALE_BOUNDS.headerScale.max}
+                    step={CARD_CONTAINER_SCALE_BOUNDS.headerScale.step}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    onChangeScale={(val) => updateContainerScale('headerScale', val)}
+                    onResetAuto={() => updateContainerScale('headerScale', undefined)}
+                  />
+                  <ContainerScaleRow
+                    label="Services"
+                    hint="Grid & pills"
+                    valueScale={styleCfg.containerScales?.servicesBoxScale ?? 1}
+                    min={CARD_CONTAINER_SCALE_BOUNDS.servicesBoxScale.min}
+                    max={CARD_CONTAINER_SCALE_BOUNDS.servicesBoxScale.max}
+                    step={CARD_CONTAINER_SCALE_BOUNDS.servicesBoxScale.step}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    onChangeScale={(val) => updateContainerScale('servicesBoxScale', val)}
+                    onResetAuto={() => updateContainerScale('servicesBoxScale', undefined)}
+                  />
+                  <ContainerScaleRow
+                    label="Contacts"
+                    hint="Details & icons"
+                    valueScale={styleCfg.containerScales?.contactsBoxScale ?? 1}
+                    min={CARD_CONTAINER_SCALE_BOUNDS.contactsBoxScale.min}
+                    max={CARD_CONTAINER_SCALE_BOUNDS.contactsBoxScale.max}
+                    step={CARD_CONTAINER_SCALE_BOUNDS.contactsBoxScale.step}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    onChangeScale={(val) => updateContainerScale('contactsBoxScale', val)}
+                    onResetAuto={() => updateContainerScale('contactsBoxScale', undefined)}
+                  />
+                </div>
+              </div>
+
+              {/* Spacing & Padding */}
+              <div className="space-y-3 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xs font-semibold text-slate-800">Spacing &amp; Padding</span>
+                    <span className="text-[10.5px] text-slate-400 tabular-nums">px · 0.5 step</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={customSpacingCount === 0}
+                    onClick={resetAllSpacing}
+                    className={`text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      customSpacingCount > 0
+                        ? 'text-slate-600 hover:text-slate-950 cursor-pointer'
+                        : 'text-slate-300 cursor-default'
+                    }`}
+                  >
+                    Reset all to Auto
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  <CardLineSizeRow
+                    label="Card Padding"
+                    customPx={styleCfg.spacing?.cardPaddingPx}
+                    autoPx={autoSpacingDefaults.cardPaddingPx}
+                    min={CARD_SPACING_BOUNDS.cardPaddingPx.min}
+                    max={CARD_SPACING_BOUNDS.cardPaddingPx.max}
+                    step={CARD_SPACING_BOUNDS.cardPaddingPx.step}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    onChangePx={(px) => updateSpacing('cardPaddingPx', px)}
+                    onResetAuto={() => updateSpacing('cardPaddingPx', undefined)}
+                  />
+                  <CardLineSizeRow
+                    label="Section Gaps"
+                    customPx={styleCfg.spacing?.sectionGapPx}
+                    autoPx={autoSpacingDefaults.sectionGapPx}
+                    min={CARD_SPACING_BOUNDS.sectionGapPx.min}
+                    max={CARD_SPACING_BOUNDS.sectionGapPx.max}
+                    step={CARD_SPACING_BOUNDS.sectionGapPx.step}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    onChangePx={(px) => updateSpacing('sectionGapPx', px)}
+                    onResetAuto={() => updateSpacing('sectionGapPx', undefined)}
+                  />
+                  <CardLineSizeRow
+                    label="Service Spacing"
+                    customPx={styleCfg.spacing?.serviceGapPx}
+                    autoPx={autoSpacingDefaults.serviceGapPx}
+                    min={CARD_SPACING_BOUNDS.serviceGapPx.min}
+                    max={CARD_SPACING_BOUNDS.serviceGapPx.max}
+                    step={CARD_SPACING_BOUNDS.serviceGapPx.step}
+                    accentHex={draft.accentColor || firm.accentHex}
+                    onChangePx={(px) => updateSpacing('serviceGapPx', px)}
+                    onResetAuto={() => updateSpacing('serviceGapPx', undefined)}
+                  />
+                </div>
+              </div>
+
               {/* Position Adjusters */}
               <div className="space-y-3 pt-3 border-t border-slate-100">
                 <div className="flex items-center justify-between gap-2">
@@ -1322,6 +1623,19 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
                       yMin: -80,
                       yMax: 80,
                     },
+                    ...(draft.showQr
+                      ? [
+                          {
+                            title: 'QR Code Position',
+                            xKey: 'qrX' as const,
+                            yKey: 'qrY' as const,
+                            xMin: -140,
+                            xMax: 140,
+                            yMin: -100,
+                            yMax: 100,
+                          },
+                        ]
+                      : []),
                   ] as const
                 ).map((grp) => {
                   const xVal = styleCfg[grp.xKey];
@@ -1420,121 +1734,6 @@ export const BusinessCardsView: React.FC<BusinessCardsViewProps> = ({
                     </div>
                   );
                 })}
-              </div>
-
-              {/* QR Code Size & Position */}
-              <div className="space-y-3 pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-800">QR Code Size &amp; Position</span>
-                  <button
-                    type="button"
-                    onClick={() => updateStyle({ qrSizeScale: 1, qrX: 0, qrY: 0 })}
-                    className="text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
-                  >
-                    Reset QR
-                  </button>
-                </div>
-
-                {!draft.showQr ? (
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/70">
-                    <span className="text-[11px] text-slate-600">QR code is currently hidden.</span>
-                    <button
-                      type="button"
-                      onClick={() => updateField('showQr', true)}
-                      className="text-[11px] font-semibold text-slate-900 underline cursor-pointer shrink-0"
-                    >
-                      Enable QR
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-2.5">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-medium text-slate-700">QR Code Size</span>
-                        <span className="font-mono text-slate-600 tabular-nums">
-                          {Math.round(styleCfg.qrSizeScale * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.55}
-                        max={1.6}
-                        step={0.05}
-                        value={styleCfg.qrSizeScale}
-                        onChange={(e) => updateStyle({ qrSizeScale: Number(e.target.value) })}
-                        className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[10.5px] text-slate-600">
-                          <span>X (Left/Right)</span>
-                          <span className="font-mono tabular-nums">{styleCfg.qrX}px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-140}
-                          max={140}
-                          step={1}
-                          value={styleCfg.qrX}
-                          onChange={(e) => updateStyle({ qrX: Number(e.target.value) })}
-                          className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[10.5px] text-slate-600">
-                          <span>Y (Up/Down)</span>
-                          <span className="font-mono tabular-nums">{styleCfg.qrY}px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={1}
-                          value={styleCfg.qrY}
-                          onChange={(e) => updateStyle({ qrY: Number(e.target.value) })}
-                          className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-center gap-1 pt-0.5">
-                      <button
-                        type="button"
-                        title="Move QR left 2px"
-                        onClick={() => updateStyle({ qrX: Math.max(-140, styleCfg.qrX - 2) })}
-                        className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
-                      >
-                        <ArrowLeft className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Move QR up 2px"
-                        onClick={() => updateStyle({ qrY: Math.max(-100, styleCfg.qrY - 2) })}
-                        className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
-                      >
-                        <ArrowUp className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Move QR down 2px"
-                        onClick={() => updateStyle({ qrY: Math.min(100, styleCfg.qrY + 2) })}
-                        className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
-                      >
-                        <ArrowDown className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Move QR right 2px"
-                        onClick={() => updateStyle({ qrX: Math.min(140, styleCfg.qrX + 2) })}
-                        className="w-7 h-6 rounded border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
-                      >
-                        <ArrowRight className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           )}

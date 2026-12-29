@@ -2,9 +2,13 @@ import {
   BusinessCardDraft,
   BusinessCardTemplateId,
   BusinessProfile,
+  CardContainerScaleKey,
+  CardContainerScales,
   CardFontFamilyId,
   CardLineSizeKey,
   CardLineSizesPx,
+  CardSpacingConfig,
+  CardSpacingKey,
   CardStyleConfig,
   CardTextColorKey,
   CardTextColors,
@@ -191,6 +195,96 @@ export function normalizeCardTextColors(raw?: Partial<Record<string, unknown>> |
   return out;
 }
 
+export const CARD_CONTAINER_SCALE_BOUNDS: Record<
+  CardContainerScaleKey,
+  { min: number; max: number; step: number }
+> = {
+  logoScale: { min: 0.55, max: 1.65, step: 0.05 },
+  photosScale: { min: 0.6, max: 1.5, step: 0.05 },
+  headerScale: { min: 0.75, max: 1.35, step: 0.05 },
+  servicesBoxScale: { min: 0.7, max: 1.35, step: 0.05 },
+  contactsBoxScale: { min: 0.75, max: 1.35, step: 0.05 },
+};
+
+export const CARD_CONTAINER_SCALE_KEYS: CardContainerScaleKey[] = [
+  'logoScale',
+  'photosScale',
+  'headerScale',
+  'servicesBoxScale',
+  'contactsBoxScale',
+];
+
+export const CARD_SPACING_BOUNDS: Record<
+  CardSpacingKey,
+  { min: number; max: number; step: number }
+> = {
+  cardPaddingPx: { min: 6, max: 26, step: 0.5 },
+  sectionGapPx: { min: 1, max: 16, step: 0.5 },
+  serviceGapPx: { min: 1, max: 18, step: 0.5 },
+};
+
+export const CARD_SPACING_KEYS: CardSpacingKey[] = [
+  'cardPaddingPx',
+  'sectionGapPx',
+  'serviceGapPx',
+];
+
+export function normalizeCardContainerScales(
+  raw?: Partial<Record<string, unknown>> | null
+): CardContainerScales {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: CardContainerScales = {};
+  for (const key of CARD_CONTAINER_SCALE_KEYS) {
+    const val = raw[key];
+    if (val === undefined || val === null || val === '') continue;
+    const { min, max } = CARD_CONTAINER_SCALE_BOUNDS[key];
+    const clamped = clampNum(val, min, max, 1);
+    if (Math.abs(clamped - 1) >= 0.005) {
+      out[key] = clamped;
+    }
+  }
+  return out;
+}
+
+export function normalizeCardSpacing(
+  raw?: Partial<Record<string, unknown>> | null
+): CardSpacingConfig {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: CardSpacingConfig = {};
+  for (const key of CARD_SPACING_KEYS) {
+    const val = raw[key];
+    if (val === undefined || val === null || val === '') continue;
+    const num = typeof val === 'number' ? val : Number(val);
+    if (!Number.isFinite(num)) continue;
+    const { min, max } = CARD_SPACING_BOUNDS[key];
+    const snapped = Math.round(Math.min(max, Math.max(min, num)) * 2) / 2;
+    out[key] = snapped;
+  }
+  return out;
+}
+
+export function getCardSpacingAutoDefaults(
+  templateId: BusinessCardTemplateId
+): Record<CardSpacingKey, number> {
+  const perTemplate: Partial<
+    Record<BusinessCardTemplateId, Partial<Record<CardSpacingKey, number>>>
+  > = {
+    'photo-showcase': { cardPaddingPx: 14, sectionGapPx: 5, serviceGapPx: 7 },
+    'minimal-studio': { cardPaddingPx: 16, sectionGapPx: 5, serviceGapPx: 7 },
+    'champagne-noir': { cardPaddingPx: 16, sectionGapPx: 4, serviceGapPx: 9 },
+    'marble-atelier': { cardPaddingPx: 16, sectionGapPx: 4, serviceGapPx: 8 },
+    'midnight-corporate': { cardPaddingPx: 15, sectionGapPx: 5, serviceGapPx: 8 },
+    'signature-ribbon': { cardPaddingPx: 15, sectionGapPx: 4, serviceGapPx: 5 },
+    'nordic-mono': { cardPaddingPx: 16, sectionGapPx: 4, serviceGapPx: 8 },
+  };
+  const o = perTemplate[templateId] || {};
+  return {
+    cardPaddingPx: o.cardPaddingPx ?? 15,
+    sectionGapPx: o.sectionGapPx ?? 5,
+    serviceGapPx: o.serviceGapPx ?? 7.5,
+  };
+}
+
 export function getCardFontCss(fontId?: CardFontFamilyId): string {
   const found = CARD_FONT_OPTIONS.find((f) => f.id === fontId);
   return found ? found.cssFamily : CARD_FONT_OPTIONS[0].cssFamily;
@@ -208,6 +302,12 @@ export function normalizeCardStyleConfig(raw?: Partial<CardStyleConfig> | null):
   );
   const normalizedTextColors = normalizeCardTextColors(
     src.textColors as Partial<Record<string, unknown>> | undefined
+  );
+  const normalizedContainerScales = normalizeCardContainerScales(
+    src.containerScales as Partial<Record<string, unknown>> | undefined
+  );
+  const normalizedSpacing = normalizeCardSpacing(
+    src.spacing as Partial<Record<string, unknown>> | undefined
   );
   const base: CardStyleConfig = {
     fontFamily,
@@ -232,6 +332,12 @@ export function normalizeCardStyleConfig(raw?: Partial<CardStyleConfig> | null):
   if (src.matchIconsToText === true) {
     base.matchIconsToText = true;
   }
+  if (Object.keys(normalizedContainerScales).length > 0) {
+    base.containerScales = normalizedContainerScales;
+  }
+  if (Object.keys(normalizedSpacing).length > 0) {
+    base.spacing = normalizedSpacing;
+  }
   return base;
 }
 
@@ -252,7 +358,9 @@ export function isDefaultCardStyle(cfg?: Partial<CardStyleConfig> | null): boole
     c.qrY === 0 &&
     (!c.lineSizesPx || Object.keys(c.lineSizesPx).length === 0) &&
     (!c.textColors || Object.keys(c.textColors).length === 0) &&
-    !c.matchIconsToText
+    !c.matchIconsToText &&
+    (!c.containerScales || Object.keys(c.containerScales).length === 0) &&
+    (!c.spacing || Object.keys(c.spacing).length === 0)
   );
 }
 

@@ -59,6 +59,140 @@ function waitForImages(container: HTMLElement): Promise<void> {
 }
 
 /**
+ * Detects real geometric overflows or sibling bounding-box collisions inside cloned card zones
+ * right before capture so multi-line service items and contacts never overlap in single or 25-up PDFs.
+ */
+function hasZoneOverflowOrCollision(clone: HTMLElement): boolean {
+  const checkPairs = (items: HTMLElement[]): boolean => {
+    for (let i = 0; i < items.length; i++) {
+      const rA = items[i].getBoundingClientRect();
+      if (rA.width < 1 || rA.height < 1) continue;
+      for (let j = i + 1; j < items.length; j++) {
+        const rB = items[j].getBoundingClientRect();
+        if (rB.width < 1 || rB.height < 1) continue;
+        const overlapX = Math.min(rA.right, rB.right) - Math.max(rA.left, rB.left);
+        const overlapY = Math.min(rA.bottom, rB.bottom) - Math.max(rA.top, rB.top);
+        if (overlapX > 1.2 && overlapY > 1.2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const zones = clone.querySelectorAll<HTMLElement>(
+    '[data-card-zone="middle"], [data-card-zone="services-grid"], [data-card-zone="services-inline"], [data-card-zone="contacts"], [data-card-fit-root]'
+  );
+  for (let i = 0; i < zones.length; i++) {
+    const el = zones[i];
+    const ch = el.clientHeight;
+    const cw = el.clientWidth;
+    if (ch > 4 && cw > 4) {
+      if (el.scrollHeight > ch + 1.5 || el.scrollWidth > cw + 1.5) {
+        return true;
+      }
+      const parentRect = el.getBoundingClientRect();
+      const children = Array.from(el.children) as HTMLElement[];
+      for (let c = 0; c < children.length; c++) {
+        const child = children[c];
+        const cr = child.getBoundingClientRect();
+        const childCs = getComputedStyle(child);
+        const clipsVertically = childCs.overflowY === 'hidden' || childCs.overflowY === 'clip';
+        if (
+          cr.top < parentRect.top - 1.5 ||
+          cr.bottom > parentRect.bottom + 1.5 ||
+          cr.right > parentRect.right + 1.5 ||
+          (clipsVertically && child.scrollHeight > child.clientHeight + 1.5)
+        ) {
+          return true;
+        }
+      }
+      if (
+        (el.dataset.cardZone === 'services-grid' ||
+          el.dataset.cardZone === 'services-inline' ||
+          el.dataset.cardZone === 'contacts') &&
+        checkPairs(children)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return clone.scrollHeight > clone.clientHeight + 1.5 || clone.scrollWidth > clone.clientWidth + 1.5;
+}
+
+function stabilizeCloneLayoutAndPreventOverlap(clone: HTMLElement): void {
+  // Stabilize grid row tracks & text spans so Chromium SVG serialization never collapses row heights
+  const grids = clone.querySelectorAll<HTMLElement>('[data-card-zone="services-grid"]');
+  grids.forEach((grid) => {
+    const cs = getComputedStyle(grid);
+    if (cs.display === 'grid') {
+      grid.style.gridAutoRows = 'max-content';
+      grid.style.alignContent = 'center';
+    }
+  });
+
+  if (!hasZoneOverflowOrCollision(clone)) return;
+
+  // Stage 1: Apply tight CSS mode and clamp overly wide inline gaps
+  clone.classList.add('card-fit-tight');
+  grids.forEach((grid) => {
+    grid.style.rowGap = '3px';
+    grid.style.columnGap = '6px';
+  });
+  clone.querySelectorAll<HTMLElement>('[data-card-zone="services-inline"]').forEach((inl) => {
+    inl.style.rowGap = '2px';
+    inl.style.columnGap = '6px';
+  });
+  clone.querySelectorAll<HTMLElement>('[data-card-zone="contacts"]').forEach((ct) => {
+    ct.style.rowGap = '1.5px';
+  });
+  clone.querySelectorAll<HTMLElement>('[data-card-zone="middle"]').forEach((mid) => {
+    const mr = mid.getBoundingClientRect();
+    const children = Array.from(mid.children) as HTMLElement[];
+    const clipped = children.some((c) => c.getBoundingClientRect().top < mr.top - 1);
+    if (clipped) {
+      mid.style.justifyContent = 'flex-start';
+    }
+  });
+
+  void clone.offsetHeight;
+
+  // Stage 2: Proportionally scale font-sizes down ONLY if still overflowing or colliding
+  for (let pass = 0; pass < 6; pass++) {
+    if (!hasZoneOverflowOrCollision(clone)) break;
+
+    const scaleFactor = 0.91;
+    const targets = clone.querySelectorAll<HTMLElement>(
+      '[data-card-zone="services-grid"], [data-card-zone="services-grid"] *, [data-card-zone="services-inline"], [data-card-zone="services-inline"] *, [data-card-zone="contacts"], [data-card-zone="contacts"] *, [data-card-zone="middle"] *'
+    );
+    targets.forEach((el) => {
+      const cs = getComputedStyle(el);
+      const curPx = parseFloat(cs.fontSize);
+      if (Number.isFinite(curPx) && curPx > 5.5) {
+        const nextPx = Math.max(5.2, Math.round(curPx * scaleFactor * 10) / 10);
+        el.style.fontSize = `${nextPx}px`;
+      }
+      const curLh = parseFloat(cs.lineHeight);
+      if (Number.isFinite(curLh) && Number.isFinite(curPx) && curPx > 0) {
+        const ratio = Math.max(1.16, Math.min(1.26, curLh / curPx));
+        el.style.lineHeight = String(ratio);
+      }
+    });
+
+    clone.querySelectorAll<HTMLElement>('[data-card-zone="services-tile"]').forEach((tile) => {
+      tile.style.paddingTop = '2.5px';
+      tile.style.paddingBottom = '2.5px';
+    });
+    clone.querySelectorAll<HTMLElement>('[data-card-zone="services-grid"] [data-card-photo-box]').forEach((box) => {
+      box.style.minHeight = '18px';
+    });
+
+    void clone.offsetHeight;
+  }
+}
+
+/**
  * Captures a rendered business card face at print-ready 450 DPI resolution.
  */
 export async function captureCardFacePng(
@@ -103,6 +237,8 @@ export async function captureCardFacePng(
     await waitForImages(clone);
     const fontEmbedCSS = await getCachedFontEmbedCss(clone);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    stabilizeCloneLayoutAndPreventOverlap(clone);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
 
     return await toPng(clone, {
       width: renderWidth,

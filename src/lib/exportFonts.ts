@@ -56,14 +56,21 @@ export async function ensureSubtreeFontsLoaded(root: HTMLElement): Promise<strin
   }
 
   const loadPromises: Promise<unknown>[] = [];
-  const usedFamilies: string[] = [];
+  const usedSignatures: string[] = [];
 
   familyWeights.forEach((weights, family) => {
-    usedFamilies.push(family);
-    weights.forEach((w) => {
-      const normalizedWeight = w === 'normal' ? '400' : w === 'bold' ? '700' : w;
+    ['400', '500', '600', '700', '800'].forEach((w) => weights.add(w));
+    const normalizedWeights = Array.from(
+      new Set(
+        Array.from(weights).map((w) =>
+          w === 'normal' ? '400' : w === 'bold' ? '700' : w
+        )
+      )
+    ).sort();
+    usedSignatures.push(`${family}:${normalizedWeights.join(',')}`);
+    normalizedWeights.forEach((w) => {
       loadPromises.push(
-        document.fonts.load(`${normalizedWeight} 14px "${family}"`).catch(() => [])
+        document.fonts.load(`${w} 14px "${family}"`).catch(() => [])
       );
     });
   });
@@ -71,7 +78,7 @@ export async function ensureSubtreeFontsLoaded(root: HTMLElement): Promise<strin
   if (loadPromises.length > 0) {
     await Promise.race([
       Promise.allSettled(loadPromises),
-      new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 3000)),
     ]);
     try {
       await document.fonts.ready;
@@ -80,7 +87,7 @@ export async function ensureSubtreeFontsLoaded(root: HTMLElement): Promise<strin
     }
   }
 
-  return usedFamilies.sort();
+  return usedSignatures.sort();
 }
 
 /**
@@ -88,8 +95,8 @@ export async function ensureSubtreeFontsLoaded(root: HTMLElement): Promise<strin
  * `<foreignObject>` rendering uses the exact same custom fonts as the live preview.
  */
 export async function getCachedFontEmbedCss(node: HTMLElement): Promise<string | undefined> {
-  const usedFamilies = await ensureSubtreeFontsLoaded(node);
-  const cacheKey = usedFamilies.join('|') || 'default';
+  const usedSignatures = await ensureSubtreeFontsLoaded(node);
+  const cacheKey = usedSignatures.join('|') || 'default';
 
   let pending = FONT_EMBED_CACHE.get(cacheKey);
   if (!pending) {

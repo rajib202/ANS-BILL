@@ -2,8 +2,10 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   Copy,
   FilePlus2,
+  Loader2,
   Plus,
   Receipt,
   RotateCcw,
@@ -49,6 +51,12 @@ interface BillEditorPanelProps {
   onNewBill: () => void;
   onSaveBill: () => void;
   onSaveCustomerQuick: (customer: { name: string; phone: string; gstin: string }) => Promise<void>;
+  onSavePresetQuick: (preset: {
+    id?: string;
+    description: string;
+    defaultQty: string;
+    defaultRate: string;
+  }) => Promise<void>;
   onOpenSettings: () => void;
   onClearRows: () => void;
   onMakeReceipt?: () => void;
@@ -81,6 +89,7 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
   onNewBill,
   onSaveBill,
   onSaveCustomerQuick,
+  onSavePresetQuick,
   onOpenSettings,
   onClearRows,
   onMakeReceipt,
@@ -92,6 +101,8 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [showPresetPicker, setShowPresetPicker] = useState(false);
+  const [activeProductDropdownRowId, setActiveProductDropdownRowId] = useState<string | null>(null);
+  const [savingPresetRowId, setSavingPresetRowId] = useState<string | null>(null);
 
   const matchingCustomers = useMemo(() => {
     const q = bill.customerName.trim().toLowerCase();
@@ -174,6 +185,43 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
       onChange({ ...bill, items: [...bill.items, newItem] });
     }
     setShowPresetPicker(false);
+  };
+
+  const applyPresetToRow = (
+    rowId: string,
+    preset: { description: string; defaultQty: string; defaultRate: string }
+  ) => {
+    const qty = preset.defaultQty || '1';
+    const rate = preset.defaultRate || '';
+    const amount = computeRowAmount(qty, rate);
+    const nextItems = bill.items.map((item) =>
+      item.id === rowId ? { ...item, description: preset.description, qty, rate, amount } : item
+    );
+    onChange({ ...bill, items: nextItems });
+    setActiveProductDropdownRowId(null);
+  };
+
+  const handleQuickSaveRowPreset = async (item: BillLineItem) => {
+    const description = item.description.trim();
+    if (!description || savingPresetRowId) return;
+    const normalizedDesc = description.toLowerCase();
+    const existing = presets.find((p) => p.description.trim().toLowerCase() === normalizedDesc);
+    const defaultQty = String(item.qty ?? '').trim() || '1';
+    const defaultRate = String(item.rate ?? '').trim();
+
+    setSavingPresetRowId(item.id);
+    try {
+      await onSavePresetQuick({
+        id: existing?.id,
+        description,
+        defaultQty,
+        defaultRate,
+      });
+    } catch {
+      // Friendly error toast already shown by parent handler
+    } finally {
+      setSavingPresetRowId(null);
+    }
   };
 
   const updateItem = (id: string, patch: Partial<BillLineItem>) => {
@@ -696,7 +744,28 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
           )}
 
           <div className="space-y-2.5">
-            {bill.items.map((item, idx) => (
+            {bill.items.map((item, idx) => {
+              const trimmedDesc = item.description.trim();
+              const normalizedDesc = trimmedDesc.toLowerCase();
+              const existingPreset = trimmedDesc
+                ? presets.find((p) => p.description.trim().toLowerCase() === normalizedDesc)
+                : undefined;
+              const effectiveQty = String(item.qty ?? '').trim() || '1';
+              const effectiveRate = String(item.rate ?? '').trim();
+              const isAlreadySynced = Boolean(
+                existingPreset &&
+                  (existingPreset.defaultQty.trim() || '1') === effectiveQty &&
+                  existingPreset.defaultRate.trim() === effectiveRate
+              );
+              const isSavingThisRow = savingPresetRowId === item.id;
+              const rowMatches = activePresetList
+                .filter((p) => {
+                  if (!normalizedDesc) return true;
+                  return p.description.toLowerCase().includes(normalizedDesc);
+                })
+                .slice(0, 6);
+
+              return (
               <div
                 key={item.id}
                 className="p-2.5 border border-slate-200 rounded-lg bg-[#F8FAFC] space-y-2"
@@ -705,15 +774,110 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                   <span className="text-xs font-mono font-medium text-slate-500 pt-2 w-5 text-center shrink-0 tabular-nums">
                     {idx + 1}
                   </span>
-                  <input
-                    type="text"
-                    maxLength={300}
-                    value={item.description}
-                    onChange={(e) => updateItem(item.id, { description: e.target.value })}
-                    placeholder="Description of service or item"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30 focus:border-[#1394CC]"
-                  />
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={item.description}
+                      onFocus={() => {
+                        if (activePresetList.length > 0) {
+                          setActiveProductDropdownRowId(item.id);
+                        }
+                      }}
+                      onBlur={() => {
+                        window.setTimeout(() => {
+                          setActiveProductDropdownRowId((prev) =>
+                            prev === item.id ? null : prev
+                          );
+                        }, 150);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setActiveProductDropdownRowId(null);
+                      }}
+                      onChange={(e) => {
+                        updateItem(item.id, { description: e.target.value });
+                        if (activePresetList.length > 0) {
+                          setActiveProductDropdownRowId(item.id);
+                        }
+                      }}
+                      placeholder="Description of service or item"
+                      className="w-full px-2.5 py-1.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1394CC]/30 focus:border-[#1394CC]"
+                    />
+
+                    {activeProductDropdownRowId === item.id && rowMatches.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-30 max-h-52 overflow-y-auto divide-y divide-slate-100">
+                        <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-500 bg-slate-50 flex items-center justify-between">
+                          <span>{presets.length > 0 ? 'Saved Products' : 'Starter Products'}</span>
+                          <span>Qty · Rate</span>
+                        </div>
+                        {rowMatches.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              applyPresetToRow(item.id, preset);
+                            }}
+                            className="w-full text-left px-2.5 py-1.5 hover:bg-slate-50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                          >
+                            <span className="text-xs font-medium text-slate-800 truncate">
+                              {preset.description}
+                            </span>
+                            <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
+                              {preset.defaultQty || '1'}
+                              {preset.defaultRate
+                                ? ` × ${bill.currencySymbol}${preset.defaultRate}`
+                                : ''}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   <div className="flex items-center gap-0.5 shrink-0 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickSaveRowPreset(item)}
+                      disabled={!trimmedDesc || isSavingThisRow || isAlreadySynced}
+                      title={
+                        !trimmedDesc
+                          ? 'Enter a product description to save'
+                          : isAlreadySynced
+                          ? 'Already saved in Presets'
+                          : existingPreset
+                          ? 'Update saved product Qty & Rate'
+                          : 'Save product for future use'
+                      }
+                      aria-label={
+                        existingPreset
+                          ? 'Update saved product Qty and Rate'
+                          : 'Save product for future use'
+                      }
+                      className={`p-1 rounded border transition-colors ${
+                        !trimmedDesc
+                          ? 'border-transparent text-slate-300 cursor-not-allowed'
+                          : isAlreadySynced
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-600 cursor-default'
+                          : 'hover:opacity-85 cursor-pointer'
+                      }`}
+                      style={
+                        trimmedDesc && !isAlreadySynced
+                          ? {
+                              color: firm.accentHex,
+                              backgroundColor: firm.accentSoftBg,
+                              borderColor: firm.accentSoftBorder,
+                            }
+                          : undefined
+                      }
+                    >
+                      {isSavingThisRow ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : isAlreadySynced ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Plus className="w-3.5 h-3.5" />
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={() => moveRow(idx, -1)}
@@ -799,7 +963,8 @@ export const BillEditorPanel: React.FC<BillEditorPanelProps> = ({
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <button

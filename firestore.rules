@@ -263,118 +263,54 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
-    function isValidLineSizesA(m) {
-      let a = m.get('businessNamePx', 10);
-      let b = m.get('taglinePx', 10);
-      let c = m.get('proprietorPx', 10);
-      let d = m.get('rolePx', 10);
-      let e = m.get('phonePx', 10);
-      let f = m.get('emailPx', 10);
-      return a >= 5 && a <= 44 && b >= 5 && b <= 44 && c >= 5 && c <= 44
-        && d >= 5 && d <= 44 && e >= 5 && e <= 44 && f >= 5 && f <= 44;
-    }
-
-    function isValidLineSizesB(m) {
-      let a = m.get('websitePx', 10);
-      let b = m.get('addressPx', 10);
-      let c = m.get('gstinPx', 10);
-      let d = m.get('backHeadingPx', 10);
-      let e = m.get('servicesPx', 10);
-      return a >= 5 && a <= 44 && b >= 5 && b <= 44 && c >= 5 && c <= 44
-        && d >= 5 && d <= 44 && e >= 5 && e <= 44;
-    }
-
     function isValidCardLineSizesPx(m) {
-      return m is map && (
-        m.size() == 0 || (
-          m.keys().hasOnly([
-            'businessNamePx', 'taglinePx', 'proprietorPx', 'rolePx',
-            'phonePx', 'emailPx', 'websitePx', 'addressPx', 'gstinPx',
-            'backHeadingPx', 'servicesPx'
-          ])
-          && isValidLineSizesA(m)
-          && isValidLineSizesB(m)
-        )
-      );
+      return m is map
+        && m.keys().hasOnly([
+          'businessNamePx', 'taglinePx', 'proprietorPx', 'rolePx',
+          'phonePx', 'emailPx', 'websitePx', 'addressPx', 'gstinPx',
+          'backHeadingPx', 'servicesPx'
+        ])
+        && (!('businessNamePx' in m) || (m.businessNamePx is number && m.businessNamePx >= 5 && m.businessNamePx <= 44))
+        && (!('taglinePx' in m) || (m.taglinePx is number && m.taglinePx >= 5 && m.taglinePx <= 44))
+        && (!('proprietorPx' in m) || (m.proprietorPx is number && m.proprietorPx >= 5 && m.proprietorPx <= 44))
+        && (!('rolePx' in m) || (m.rolePx is number && m.rolePx >= 5 && m.rolePx <= 44))
+        && (!('phonePx' in m) || (m.phonePx is number && m.phonePx >= 5 && m.phonePx <= 44))
+        && (!('emailPx' in m) || (m.emailPx is number && m.emailPx >= 5 && m.emailPx <= 44))
+        && (!('websitePx' in m) || (m.websitePx is number && m.websitePx >= 5 && m.websitePx <= 44))
+        && (!('addressPx' in m) || (m.addressPx is number && m.addressPx >= 5 && m.addressPx <= 44))
+        && (!('gstinPx' in m) || (m.gstinPx is number && m.gstinPx >= 5 && m.gstinPx <= 44))
+        && (!('backHeadingPx' in m) || (m.backHeadingPx is number && m.backHeadingPx >= 5 && m.backHeadingPx <= 44))
+        && (!('servicesPx' in m) || (m.servicesPx is number && m.servicesPx >= 5 && m.servicesPx <= 44));
     }
 
     function isValidCardTextColors(m) {
-      return m is map && (
-        m.size() == 0 || (
-          m.keys().hasOnly(['brandColor', 'peopleColor', 'contactColor', 'backColor'])
-          && m.get('brandColor', '#000000').matches('^#[0-9A-Fa-f]{6}$')
-          && m.get('peopleColor', '#000000').matches('^#[0-9A-Fa-f]{6}$')
-          && m.get('contactColor', '#000000').matches('^#[0-9A-Fa-f]{6}$')
-          && m.get('backColor', '#000000').matches('^#[0-9A-Fa-f]{6}$')
-        )
-      );
-    }
-
-    function isValidCardScales(s) {
-      let a = s.titleScale;
-      let b = s.nameScale;
-      let c = s.contactScale;
-      let d = s.servicesScale;
-      let e = s.qrSizeScale;
-      return a >= 0.7 && a <= 1.4
-        && b >= 0.7 && b <= 1.4
-        && c >= 0.75 && c <= 1.35
-        && d >= 0.75 && d <= 1.35
-        && e >= 0.55 && e <= 1.6;
-    }
-
-    function isValidCardOffsets(s) {
-      let a = s.headerX;
-      let b = s.headerY;
-      let c = s.bodyX;
-      let d = s.bodyY;
-      let e = s.qrX;
-      let f = s.qrY;
-      return a >= -120 && a <= 120
-        && b >= -80 && b <= 80
-        && c >= -120 && c <= 120
-        && d >= -80 && d <= 80
-        && e >= -140 && e <= 140
-        && f >= -100 && f <= 100;
+      return m is map
+        && m.keys().hasOnly(['brandColor', 'peopleColor', 'contactColor', 'backColor'])
+        && (!('brandColor' in m) || (m.brandColor is string && m.brandColor.matches('^#[0-9A-Fa-f]{6}$')))
+        && (!('peopleColor' in m) || (m.peopleColor is string && m.peopleColor.matches('^#[0-9A-Fa-f]{6}$')))
+        && (!('contactColor' in m) || (m.contactColor is string && m.contactColor.matches('^#[0-9A-Fa-f]{6}$')))
+        && (!('backColor' in m) || (m.backColor is string && m.backColor.matches('^#[0-9A-Fa-f]{6}$')));
     }
 
     function isValidCardContainerScales(m) {
-      let a = m.get('logoScale', 1);
-      let b = m.get('photosScale', 1);
-      let c = m.get('headerScale', 1);
-      let d = m.get('servicesBoxScale', 1);
-      let e = m.get('contactsBoxScale', 1);
-      return m is map && (
-        m.size() == 0 || (
-          m.keys().hasOnly(['logoScale', 'photosScale', 'headerScale', 'servicesBoxScale', 'contactsBoxScale'])
-          && a >= 0.55 && a <= 1.65
-          && b >= 0.6 && b <= 1.5
-          && c >= 0.75 && c <= 1.35
-          && d >= 0.7 && d <= 1.35
-          && e >= 0.75 && e <= 1.35
-        )
-      );
+      return m is map
+        && m.keys().hasOnly(['logoScale', 'photosScale', 'headerScale', 'servicesBoxScale', 'contactsBoxScale'])
+        && (!('logoScale' in m) || (m.logoScale is number && m.logoScale >= 0.55 && m.logoScale <= 1.65))
+        && (!('photosScale' in m) || (m.photosScale is number && m.photosScale >= 0.6 && m.photosScale <= 1.5))
+        && (!('headerScale' in m) || (m.headerScale is number && m.headerScale >= 0.75 && m.headerScale <= 1.35))
+        && (!('servicesBoxScale' in m) || (m.servicesBoxScale is number && m.servicesBoxScale >= 0.7 && m.servicesBoxScale <= 1.35))
+        && (!('contactsBoxScale' in m) || (m.contactsBoxScale is number && m.contactsBoxScale >= 0.75 && m.contactsBoxScale <= 1.35));
     }
 
     function isValidCardSpacing(m) {
-      let a = m.get('cardPaddingPx', 15);
-      let b = m.get('sectionGapPx', 5);
-      let c = m.get('serviceGapPx', 7);
-      return m is map && (
-        m.size() == 0 || (
-          m.keys().hasOnly(['cardPaddingPx', 'sectionGapPx', 'serviceGapPx'])
-          && a >= 6 && a <= 26
-          && b >= 1 && b <= 16
-          && c >= 1 && c <= 18
-        )
-      );
+      return m is map
+        && m.keys().hasOnly(['cardPaddingPx', 'sectionGapPx', 'serviceGapPx'])
+        && (!('cardPaddingPx' in m) || (m.cardPaddingPx is number && m.cardPaddingPx >= 6 && m.cardPaddingPx <= 26))
+        && (!('sectionGapPx' in m) || (m.sectionGapPx is number && m.sectionGapPx >= 1 && m.sectionGapPx <= 16))
+        && (!('serviceGapPx' in m) || (m.serviceGapPx is number && m.serviceGapPx >= 1 && m.serviceGapPx <= 18));
     }
 
     function isValidCardStyleConfig(s) {
-      let ls = s.get('lineSizesPx', {});
-      let tc = s.get('textColors', {});
-      let cs = s.get('containerScales', {});
-      let sp = s.get('spacing', {});
       return s is map
         && s.keys().hasOnly([
           'fontFamily', 'titleScale', 'nameScale', 'contactScale', 'servicesScale',
@@ -385,13 +321,22 @@ service cloud.firestore {
           'plus-jakarta', 'outfit', 'dm-sans', 'manrope', 'oswald',
           'playfair', 'cormorant', 'cinzel', 'jetbrains-mono'
         ]
-        && s.get('matchIconsToText', false) is bool
-        && isValidCardScales(s)
-        && isValidCardOffsets(s)
-        && isValidCardLineSizesPx(ls)
-        && isValidCardTextColors(tc)
-        && isValidCardContainerScales(cs)
-        && isValidCardSpacing(sp);
+        && (!('matchIconsToText' in s) || s.matchIconsToText is bool)
+        && s.titleScale is number && s.titleScale >= 0.7 && s.titleScale <= 1.4
+        && s.nameScale is number && s.nameScale >= 0.7 && s.nameScale <= 1.4
+        && s.contactScale is number && s.contactScale >= 0.75 && s.contactScale <= 1.35
+        && s.servicesScale is number && s.servicesScale >= 0.75 && s.servicesScale <= 1.35
+        && s.qrSizeScale is number && s.qrSizeScale >= 0.55 && s.qrSizeScale <= 1.6
+        && s.headerX is number && s.headerX >= -120 && s.headerX <= 120
+        && s.headerY is number && s.headerY >= -80 && s.headerY <= 80
+        && s.bodyX is number && s.bodyX >= -120 && s.bodyX <= 120
+        && s.bodyY is number && s.bodyY >= -80 && s.bodyY <= 80
+        && s.qrX is number && s.qrX >= -140 && s.qrX <= 140
+        && s.qrY is number && s.qrY >= -100 && s.qrY <= 100
+        && (!('lineSizesPx' in s) || isValidCardLineSizesPx(s.lineSizesPx))
+        && (!('textColors' in s) || isValidCardTextColors(s.textColors))
+        && (!('containerScales' in s) || isValidCardContainerScales(s.containerScales))
+        && (!('spacing' in s) || isValidCardSpacing(s.spacing));
     }
 
     function isOptionalCardDataUrl(v) {

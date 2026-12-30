@@ -1815,7 +1815,11 @@ function AppContent() {
         const next = exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [...prev, saved];
         return next.sort((a, b) => a.description.localeCompare(b.description));
       });
-      showToast(`Saved preset "${saved.description}"`);
+      showToast(
+        preset.id
+          ? `Updated saved product "${saved.description}"`
+          : `Saved product "${saved.description}"`
+      );
     } catch (err) {
       const message = extractFriendlyError(err, 'Could not save preset');
       showToast(message, 'error');
@@ -2181,6 +2185,7 @@ function AppContent() {
                   onNewBill={handleNewBill}
                   onSaveBill={handleSaveBill}
                   onSaveCustomerQuick={handleSaveCustomer}
+                  onSavePresetQuick={handleSavePreset}
                   onOpenSettings={() => setActiveTab('settings')}
                   onClearRows={handleClearRows}
                   onMakeReceipt={handleMakeReceiptFromActiveBill}
